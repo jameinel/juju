@@ -8,7 +8,6 @@ import (
 	"github.com/juju/juju/core/database/schema"
 )
 
-
 // ChangeLogTriggersForGeneration generates the triggers for the
 // generation table.
 func ChangeLogTriggersForGeneration(columnName string, namespaceID int) func() schema.Patch {
@@ -122,4 +121,3 @@ BEGIN
 END;`, columnName, namespaceID))
 	}
 }
-
