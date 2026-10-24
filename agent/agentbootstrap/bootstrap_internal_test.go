@@ -13,9 +13,7 @@ import (
 	"github.com/juju/juju/agent"
 	"github.com/juju/juju/cloud"
 	"github.com/juju/juju/controller"
-	corelogger "github.com/juju/juju/core/logger"
-	"github.com/juju/juju/core/model"
-	"github.com/juju/juju/core/network"
+	coremodel "github.com/juju/juju/core/model"
 	coreuser "github.com/juju/juju/core/user"
 	jujuversion "github.com/juju/juju/core/version"
 	"github.com/juju/juju/environs"
@@ -31,62 +29,30 @@ func TestBootstrapInternalSuite(t *testing.T) {
 	tc.Run(t, &bootstrapInternalSuite{})
 }
 
-func (*bootstrapInternalSuite) TestBootstrapMachineAddressesReachDqlite(c *tc.C) {
-	addresses := network.NewMachineAddresses([]string{"10.0.0.1"}).AsProviderAddresses()
-	const bindAddress = "192.168.1.10"
-	var gotBindAddress string
-	bootstrap, err := NewAgentBootstrap(AgentBootstrapArgs{
-		AdminUser:                 names.NewLocalUserTag("admin"),
-		AgentConfig:               stubAgentConfig{dataDir: c.MkDir()},
-		BootstrapEnviron:          stubBootstrapEnviron{},
-		BootstrapMachineAddresses: addresses,
-		BootstrapDqlite: func(
-			_ context.Context, manager database.BootstrapNodeManager,
-			resolvedBindAddress string, _ model.UUID,
-			_ corelogger.Logger,
-			_ ...database.BootstrapOpt,
-		) error {
-			c.Check(manager, tc.NotNil)
-			gotBindAddress = resolvedBindAddress
-			return nil
-		},
-		DqliteBindAddressResolver: func(
-			_ context.Context, gotAddresses network.ProviderAddresses,
-		) (string, error) {
-			c.Check(gotAddresses, tc.DeepEquals, addresses)
-			return bindAddress, nil
-		},
-		Logger: loggertesting.WrapCheckLog(c),
+func (*bootstrapInternalSuite) TestNewAgentBootstrapRequiresDatabaseInitialiser(c *tc.C) {
+	_, err := NewAgentBootstrap(AgentBootstrapArgs{
+		AdminUser:        names.NewLocalUserTag("admin"),
+		AgentConfig:      stubAgentConfig{},
+		BootstrapEnviron: stubBootstrapEnviron{},
+		Logger:           loggertesting.WrapCheckLog(c),
 	})
-	c.Assert(err, tc.ErrorIsNil)
-
-	err = bootstrap.initialiseDqlite(c.Context(), tc.Must0(c, model.NewUUID))
-	c.Assert(err, tc.ErrorIsNil)
-	c.Check(gotBindAddress, tc.Equals, bindAddress)
+	c.Check(err, tc.ErrorMatches, "database initialiser not valid")
 }
 
 type stubAgentConfig struct {
 	agent.ConfigSetter
-	dataDir string
-}
-
-func (s stubAgentConfig) DataDir() string {
-	return s.dataDir
-}
-
-func (stubAgentConfig) CACert() string {
-	return "ca-cert"
-}
-
-func (stubAgentConfig) ControllerAgentInfo() (controller.ControllerAgentInfo, bool) {
-	return controller.ControllerAgentInfo{
-		Cert:       "controller-cert",
-		PrivateKey: "controller-key",
-	}, true
 }
 
 type stubBootstrapEnviron struct {
 	environs.BootstrapEnviron
+}
+
+type databaseInitialiserFunc func(context.Context, coremodel.UUID, ...database.BootstrapOpt) error
+
+func (f databaseInitialiserFunc) Initialise(
+	ctx context.Context, controllerModelUUID coremodel.UUID, opts ...database.BootstrapOpt,
+) error {
+	return f(ctx, controllerModelUUID, opts...)
 }
 
 // recordingAgentConfig records password mutations so tests can prove
@@ -170,19 +136,11 @@ func (*bootstrapInternalSuite) TestInitializeDoesNotRotatePassword(c *tc.C) {
 				SSHServerHostKey: "ssh-host-key",
 				AgentVersion:     jujuversion.Current,
 			},
-			BootstrapDqlite: func(
-				_ context.Context, _ database.BootstrapNodeManager,
-				_ string, _ model.UUID,
-				_ corelogger.Logger,
-				_ ...database.BootstrapOpt,
+			DatabaseInitialiser: databaseInitialiserFunc(func(
+				context.Context, coremodel.UUID, ...database.BootstrapOpt,
 			) error {
 				return nil
-			},
-			DqliteBindAddressResolver: func(
-				_ context.Context, _ network.ProviderAddresses,
-			) (string, error) {
-				return "127.0.0.1", nil
-			},
+			}),
 			Logger: loggertesting.WrapCheckLog(c),
 		})
 		c.Assert(err, tc.ErrorIsNil)

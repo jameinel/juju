@@ -26,7 +26,9 @@ import (
 	"github.com/juju/juju/cmd/internal/agent/agentconf"
 	"github.com/juju/juju/controller"
 	"github.com/juju/juju/core/arch"
+	coredatabase "github.com/juju/juju/core/database"
 	"github.com/juju/juju/core/instance"
+	corelogger "github.com/juju/juju/core/logger"
 	"github.com/juju/juju/core/network"
 	coreos "github.com/juju/juju/core/os"
 	coreuser "github.com/juju/juju/core/user"
@@ -40,6 +42,8 @@ import (
 	"github.com/juju/juju/internal/cloudconfig/instancecfg"
 	"github.com/juju/juju/internal/controllerruntimeconfig"
 	"github.com/juju/juju/internal/database"
+	"github.com/juju/juju/internal/database/connsource"
+	"github.com/juju/juju/internal/database/postgresql"
 	internallogger "github.com/juju/juju/internal/logger"
 	pkissh "github.com/juju/juju/internal/pki/ssh"
 	"github.com/juju/juju/internal/tools"
@@ -52,14 +56,23 @@ var (
 
 type BootstrapAgentFunc func(agentbootstrap.AgentBootstrapArgs) (*agentbootstrap.AgentBootstrap, error)
 
+// NewDatabaseInitialiserFunc returns the initialiser for the database backend
+// selected by the connection source.
+type NewDatabaseInitialiserFunc func(
+	ctx context.Context,
+	source connsource.Source,
+	cfg agent.Config,
+	bootstrapAddresses network.ProviderAddresses,
+	logger corelogger.Logger,
+) (agentbootstrap.DatabaseInitialiser, error)
+
 // BootstrapCommand represents a jujud bootstrap command.
 type BootstrapCommand struct {
 	cmd.CommandBase
 	agentconf.AgentConf
-	Timeout                   time.Duration
-	BootstrapAgent            BootstrapAgentFunc
-	DqliteInitializer         agentbootstrap.DqliteInitialiserFunc
-	DqliteBindAddressResolver agentbootstrap.DqliteBindAddressResolverFunc
+	Timeout                time.Duration
+	BootstrapAgent         BootstrapAgentFunc
+	NewDatabaseInitialiser NewDatabaseInitialiserFunc
 }
 
 // NewBootstrapCommand returns a new BootstrapCommand that has been initialized.
@@ -67,11 +80,8 @@ func NewBootstrapCommand() *BootstrapCommand {
 	return &BootstrapCommand{
 		AgentConf: agentconf.NewAgentConf(""),
 
-		BootstrapAgent:    agentbootstrap.NewAgentBootstrap,
-		DqliteInitializer: database.BootstrapDqlite,
-		DqliteBindAddressResolver: agentbootstrap.NewDqliteBindAddressResolver(
-			internallogger.GetLogger("juju.agent.bootstrap"),
-		),
+		BootstrapAgent:         agentbootstrap.NewAgentBootstrap,
+		NewDatabaseInitialiser: newDatabaseInitialiser,
 	}
 }
 
@@ -315,6 +325,15 @@ func (c *BootstrapCommand) runFromRuntimeConf(
 	}
 	args.ControllerModelConfig = controllerModelCfg
 
+	bootstrapLogger := internallogger.GetLogger("juju.agent.bootstrap")
+	databaseInitialiser, err := c.NewDatabaseInitialiser(
+		ctx, connsource.NewRuntimeConfigSource(runtimeCfgPath),
+		agentCfgWriter, addrs, bootstrapLogger,
+	)
+	if err != nil {
+		return errors.Annotate(err, "selecting database initialiser")
+	}
+
 	// Initialise state. AgentBootstrap.Initialize mutates agentCfgWriter
 	// (SetControllerAgentInfo); for the IAAS snap path it does not rotate
 	// the password (see AgentBootstrap.Initialize for why). The in-memory
@@ -325,10 +344,8 @@ func (c *BootstrapCommand) runFromRuntimeConf(
 		BootstrapEnviron:          env,
 		AdminUser:                 adminTag,
 		StateInitialisationParams: args,
-		BootstrapMachineAddresses: addrs,
-		BootstrapDqlite:           c.DqliteInitializer,
-		DqliteBindAddressResolver: c.DqliteBindAddressResolver,
-		Logger:                    internallogger.GetLogger("juju.agent.bootstrap"),
+		DatabaseInitialiser:       databaseInitialiser,
+		Logger:                    bootstrapLogger,
 	})
 	if err != nil {
 		return errors.Trace(err)
@@ -349,6 +366,47 @@ func bootstrapControllerAddresses(
 	}
 	addresses, err := addressFinder.BootstrapControllerAddresses(ctx)
 	return addresses, errors.Trace(err)
+}
+
+// newDatabaseInitialiser selects the database initialiser for the source's
+// backend. Dqlite starts a node on this machine, bound to one of the bootstrap
+// addresses. PostgreSQL creates the controller's schemas in the configured
+// external database.
+func newDatabaseInitialiser(
+	ctx context.Context,
+	source connsource.Source,
+	cfg agent.Config,
+	bootstrapAddresses network.ProviderAddresses,
+	logger corelogger.Logger,
+) (agentbootstrap.DatabaseInitialiser, error) {
+	details, err := source.Details(ctx)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+
+	switch details.Backend {
+	case controller.DBBackendDqlite:
+		agentInfo, ok := cfg.ControllerAgentInfo()
+		if !ok {
+			return nil, errors.New("controller agent info not available")
+		}
+		mgr := database.NewNodeManager(database.NodeManagerConfig{
+			DataDir:              cfg.DataDir(),
+			CACert:               cfg.CACert(),
+			ControllerCert:       agentInfo.Cert,
+			ControllerPrivateKey: agentInfo.PrivateKey,
+		}, logger, coredatabase.NoopSlowQueryLogger{})
+		return database.NewDqliteInitialiser(
+			mgr, bootstrapAddresses, agentbootstrap.NewDqliteBindAddressResolver(logger), logger,
+		), nil
+	case controller.DBBackendPostgreSQL:
+		return database.NewPostgresInitialiser(postgresql.Placement{
+			URL:    details.URL,
+			CACert: details.CACert,
+		}, logger), nil
+	default:
+		return nil, errors.Errorf("unknown database backend %q", details.Backend)
+	}
 }
 
 // ensureSSHServerHostKey ensures that either a) a user has provided a host key
