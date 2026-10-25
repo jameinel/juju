@@ -261,7 +261,7 @@ func (s *baseSuite) addOperationTaskWithUUIDAndID(
 ) string {
 	s.query(c, `
 INSERT INTO operation_task (uuid, operation_uuid, task_id, enqueued_at)
-VALUES ($1, $2, $3, datetime('now'))`, taskUUID, operationUUID, taskID)
+VALUES ($1, $2, $3, CURRENT_TIMESTAMP)`, taskUUID, operationUUID, taskID)
 	s.addOperationTaskStatus(c, taskUUID, status)
 	return taskUUID
 }
