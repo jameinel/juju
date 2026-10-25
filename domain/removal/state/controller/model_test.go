@@ -321,7 +321,7 @@ VALUES ('claim', $1, 'source-migration-uuid', 2, '2026-01-02T03:04:05Z')`, model
 		}
 		_, err := tx.ExecContext(ctx, `
 INSERT INTO model_database_deletion (namespace, created_at)
-VALUES ($1, DATETIME('now'))`, modelUUID)
+VALUES ($1, CURRENT_TIMESTAMP)`, modelUUID)
 		return err
 	})
 	c.Assert(err, tc.ErrorIsNil)
