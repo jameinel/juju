@@ -6,6 +6,7 @@ package testing
 import (
 	"context"
 	"database/sql"
+	"strconv"
 
 	"github.com/juju/tc"
 
@@ -76,7 +77,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 			controllerUUID,
 			controllerModelUUID,
 			jujuversion.Current.String(),
-			controller.DefaultAPIPort,
+			strconv.Itoa(controller.DefaultAPIPort),
 			"test-cert",
 			"test-private-key",
 			"test-ca-cert",
