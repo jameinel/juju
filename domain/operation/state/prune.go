@@ -289,7 +289,7 @@ SELECT COALESCE(SUM(
     octet_length(oto.task_uuid) +
     octet_length(oto.store_path) +
     octet_length(osm.path) +
-    octet_length(osm.metadata_uuid)              
+    octet_length(osm.metadata_uuid)
 ),0) AS &result.size
 FROM operation_task_output as oto
 JOIN object_store_metadata_path AS osm ON oto.store_path = osm.path
