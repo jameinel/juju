@@ -174,7 +174,7 @@ func (s *controllerStateSuite) TestGetCachedImageMetadataRootStorageSize(c *tc.C
 	s.runQuery(c, `INSERT INTO cloud_image_metadata
 		(uuid, created_at, source, stream, region, version, architecture_id,
 		 virt_type, root_storage_type, root_storage_size, priority, image_id)
-		VALUES ($1,datetime('now'),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+		VALUES ($1,CURRENT_TIMESTAMP,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
 		"meta-uuid-1", "custom", "released", "us-east-1", "22.04", 0,
 		"hvm", "ebs", 8192, 10, "img-with-size")
 
@@ -288,7 +288,7 @@ func (s *controllerStateSuite) insertImageMetadata(c *tc.C, imageID, stream, reg
 	s.runQuery(c, `INSERT INTO cloud_image_metadata
 		(uuid, created_at, source, stream, region, version, architecture_id,
 		 virt_type, root_storage_type, priority, image_id)
-		VALUES ($1,datetime('now'),$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+		VALUES ($1,CURRENT_TIMESTAMP,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
 		uuid, source, stream, region, version, archID,
 		virtType, rootStorageType, priority, imageID)
 }
