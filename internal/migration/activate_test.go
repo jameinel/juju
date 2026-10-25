@@ -73,7 +73,7 @@ func (s *controllerImportSuite) importForActivation(
 			}
 		}
 		_, err = tx.ExecContext(ctx,
-			"INSERT OR IGNORE INTO model_migrating (uuid, model_uuid) VALUES ($1, $2)",
+			"INSERT INTO model_migrating (uuid, model_uuid) VALUES ($1, $2) ON CONFLICT DO NOTHING",
 			uuid.MustNewUUID().String(), modelUUID.String())
 		return err
 	})
