@@ -1277,7 +1277,7 @@ func (s *stateSuite) TestGetControllerModelInfoIncludesModelQualifierUser(c *tc.
 	))
 
 	_, err = db.ExecContext(c.Context(),
-		`UPDATE user SET removed = TRUE WHERE uuid = $1`,
+		`UPDATE "user" SET removed = TRUE WHERE uuid = $1`,
 		ownerUUID.String(),
 	)
 	c.Assert(err, tc.ErrorIsNil)

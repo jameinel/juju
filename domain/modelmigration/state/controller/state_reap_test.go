@@ -104,7 +104,7 @@ func (s *stateSuite) TestGetModelUsersForRedirectExcludesRemovedAndDisabled(c *t
 			return err
 		}
 		_, err := tx.ExecContext(ctx,
-			"UPDATE user SET removed = true WHERE uuid = $1", removedUUID)
+			`UPDATE "user" SET removed = true WHERE uuid = $1`, removedUUID)
 		return err
 	})
 	c.Assert(err, tc.ErrorIsNil)
