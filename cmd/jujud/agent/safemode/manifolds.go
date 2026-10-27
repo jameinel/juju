@@ -8,6 +8,7 @@ import (
 	"github.com/juju/worker/v5/dependency"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/juju/juju/internal/database/connsource"
 	internallogger "github.com/juju/juju/internal/logger"
 	"github.com/juju/juju/internal/worker/controlleragentconfig"
 	"github.com/juju/juju/internal/worker/dbaccessor"
@@ -24,6 +25,9 @@ type ManifoldsConfig struct {
 	// ControllerStartupValues provides the controller-local startup values
 	// needed by dbaccessor.
 	ControllerStartupValues dbaccessor.ControllerStartupValuesProvider
+
+	// DBConnectionSource selects the database backend used by dbaccessor.
+	DBConnectionSource connsource.Source
 
 	// ControllerID is the numeric ID of the controller.
 	ControllerID string
@@ -72,6 +76,7 @@ func Manifolds(config ManifoldsConfig) dependency.Manifolds {
 			QueryLoggerName:           queryLoggerName,
 			ControllerAgentConfigName: controllerAgentConfigName,
 			ControllerStartupValues:   config.ControllerStartupValues,
+			DBConnectionSource:        config.DBConnectionSource,
 			Logger:                    internallogger.GetLogger("juju.worker.dbaccessor"),
 			PrometheusRegisterer:      noopPrometheusRegisterer{},
 			NewApp:                    dbaccessor.NewApp,

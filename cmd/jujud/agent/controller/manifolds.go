@@ -35,6 +35,7 @@ import (
 	internalbootstrap "github.com/juju/juju/internal/bootstrap"
 	"github.com/juju/juju/internal/charmhub"
 	"github.com/juju/juju/internal/container/lxd"
+	"github.com/juju/juju/internal/database/connsource"
 	internalhttp "github.com/juju/juju/internal/http"
 	internallease "github.com/juju/juju/internal/lease"
 	internallogger "github.com/juju/juju/internal/logger"
@@ -680,6 +681,7 @@ func commonManifolds(config ManifoldsConfig) dependency.Manifolds {
 			QueryLoggerName:           queryLoggerName,
 			ControllerAgentConfigName: controllerAgentConfigName,
 			ControllerStartupValues:   config.StartupValueProvider,
+			DBConnectionSource:        connsource.NewRuntimeConfigSource(config.ControllerRuntimePath),
 			Logger:                    internallogger.GetLogger("juju.worker.dbaccessor"),
 			PrometheusRegisterer:      config.PrometheusRegisterer,
 			NewApp:                    dbaccessor.NewApp,

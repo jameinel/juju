@@ -27,6 +27,7 @@ import (
 	"github.com/juju/juju/cmd/jujud/agent/safemode"
 	cmdutil "github.com/juju/juju/cmd/jujud/util"
 	"github.com/juju/juju/internal/controllerruntimeconfig"
+	"github.com/juju/juju/internal/database/connsource"
 	internaldependency "github.com/juju/juju/internal/dependency"
 	internallogger "github.com/juju/juju/internal/logger"
 	internalworker "github.com/juju/juju/internal/worker"
@@ -297,10 +298,13 @@ func (a *SafeModeControllerApplication) makeEngineCreator() func(ctx context.Con
 		manifoldsCfg := safemode.ManifoldsConfig{
 			NewDBWorkerFunc:         a.newDBWorkerFunc,
 			ControllerStartupValues: safeModeStartupValueProvider,
-			ControllerID:            a.Tag().Id(),
-			LogDir:                  a.runtimeConfig.LogDir,
-			ConfigChangeSocketPath:  path.Join(a.runtimeConfig.SocketDir, "safemode-configchange.socket"),
-			Clock:                   clock.WallClock,
+			DBConnectionSource: connsource.NewRuntimeConfigSource(
+				filepath.Join(a.runtimeConfig.DataDir, controllerruntimeconfig.Filename),
+			),
+			ControllerID:           a.Tag().Id(),
+			LogDir:                 a.runtimeConfig.LogDir,
+			ConfigChangeSocketPath: path.Join(a.runtimeConfig.SocketDir, "safemode-configchange.socket"),
+			Clock:                  clock.WallClock,
 		}
 
 		manifolds := safemode.Manifolds(manifoldsCfg)
