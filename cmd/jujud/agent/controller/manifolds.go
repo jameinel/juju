@@ -401,6 +401,7 @@ func commonManifolds(config ManifoldsConfig) dependency.Manifolds {
 			UpgradeDBGateName:   upgradeDatabaseGateName,
 			UpgradeServicesName: upgradeDomainServicesName,
 			DBAccessorName:      dbAccessorName,
+			DBConnectionSource:  connsource.NewRuntimeConfigSource(config.ControllerRuntimePath),
 			NewWorker:           upgradedatabase.NewUpgradeDatabaseWorker,
 			Logger:              internallogger.GetLogger("juju.worker.upgradedatabase"),
 			Clock:               config.Clock,
