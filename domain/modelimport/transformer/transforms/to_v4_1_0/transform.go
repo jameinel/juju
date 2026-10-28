@@ -21,6 +21,10 @@ import (
 type Deltas interface {
 	// ApplicationAgent: struct shape changed in 4.1.0.
 	ApplicationAgent(ctx context.Context, src []v4_0_17.ApplicationAgent, model *v4_0_17.ModelExport) ([]v4_1_0.ApplicationAgent, error)
+	// ApplicationExposedEndpointCidr: struct shape changed in 4.1.0.
+	ApplicationExposedEndpointCidr(ctx context.Context, src []v4_0_17.ApplicationExposedEndpointCidr, model *v4_0_17.ModelExport) ([]v4_1_0.ApplicationExposedEndpointCidr, error)
+	// ApplicationExposedEndpointSpace: struct shape changed in 4.1.0.
+	ApplicationExposedEndpointSpace(ctx context.Context, src []v4_0_17.ApplicationExposedEndpointSpace, model *v4_0_17.ModelExport) ([]v4_1_0.ApplicationExposedEndpointSpace, error)
 	// ApplicationPlatform: struct shape changed in 4.1.0.
 	ApplicationPlatform(ctx context.Context, src []v4_0_17.ApplicationPlatform, model *v4_0_17.ModelExport) ([]v4_1_0.ApplicationPlatform, error)
 	// ApplicationScale: struct shape changed in 4.1.0.
@@ -67,6 +71,10 @@ type Deltas interface {
 	UnitResource(ctx context.Context, src []v4_0_17.UnitResource, model *v4_0_17.ModelExport) ([]v4_1_0.UnitResource, error)
 	// UnitStateRelation: struct shape changed in 4.1.0.
 	UnitStateRelation(ctx context.Context, src []v4_0_17.UnitStateRelation, model *v4_0_17.ModelExport) ([]v4_1_0.UnitStateRelation, error)
+	// ApplicationExposedCidr: new table in 4.1.0; derive from *v4_0_17.ModelExport.
+	ApplicationExposedCidr(ctx context.Context, src *v4_0_17.ModelExport) ([]v4_1_0.ApplicationExposedCidr, error)
+	// ApplicationExposedSpace: new table in 4.1.0; derive from *v4_0_17.ModelExport.
+	ApplicationExposedSpace(ctx context.Context, src *v4_0_17.ModelExport) ([]v4_1_0.ApplicationExposedSpace, error)
 	// MachineReprovision: new table in 4.1.0; derive from *v4_0_17.ModelExport.
 	MachineReprovision(ctx context.Context, src *v4_0_17.ModelExport) ([]v4_1_0.MachineReprovision, error)
 	// MachineVirtualSshHostKey: new table in 4.1.0; derive from *v4_0_17.ModelExport.
@@ -180,16 +188,6 @@ func NewTransform(d Deltas) transformer.TransformationFunc[v4_0_17.ModelExport, 
 		dst.ApplicationEndpoint = make([]v4_1_0.ApplicationEndpoint, len(src.ApplicationEndpoint))
 		for i := range src.ApplicationEndpoint {
 			dst.ApplicationEndpoint[i] = v4_1_0.ApplicationEndpoint(src.ApplicationEndpoint[i])
-		}
-
-		dst.ApplicationExposedEndpointCidr = make([]v4_1_0.ApplicationExposedEndpointCidr, len(src.ApplicationExposedEndpointCidr))
-		for i := range src.ApplicationExposedEndpointCidr {
-			dst.ApplicationExposedEndpointCidr[i] = v4_1_0.ApplicationExposedEndpointCidr(src.ApplicationExposedEndpointCidr[i])
-		}
-
-		dst.ApplicationExposedEndpointSpace = make([]v4_1_0.ApplicationExposedEndpointSpace, len(src.ApplicationExposedEndpointSpace))
-		for i := range src.ApplicationExposedEndpointSpace {
-			dst.ApplicationExposedEndpointSpace[i] = v4_1_0.ApplicationExposedEndpointSpace(src.ApplicationExposedEndpointSpace[i])
 		}
 
 		dst.ApplicationExtraEndpoint = make([]v4_1_0.ApplicationExtraEndpoint, len(src.ApplicationExtraEndpoint))
@@ -1196,6 +1194,14 @@ func NewTransform(d Deltas) transformer.TransformationFunc[v4_0_17.ModelExport, 
 			return v4_1_0.ModelExport{}, errors.Errorf("ApplicationAgent delta: %w", err)
 		}
 
+		if dst.ApplicationExposedEndpointCidr, err = d.ApplicationExposedEndpointCidr(ctx, src.ApplicationExposedEndpointCidr, &src); err != nil {
+			return v4_1_0.ModelExport{}, errors.Errorf("ApplicationExposedEndpointCidr delta: %w", err)
+		}
+
+		if dst.ApplicationExposedEndpointSpace, err = d.ApplicationExposedEndpointSpace(ctx, src.ApplicationExposedEndpointSpace, &src); err != nil {
+			return v4_1_0.ModelExport{}, errors.Errorf("ApplicationExposedEndpointSpace delta: %w", err)
+		}
+
 		if dst.ApplicationPlatform, err = d.ApplicationPlatform(ctx, src.ApplicationPlatform, &src); err != nil {
 			return v4_1_0.ModelExport{}, errors.Errorf("ApplicationPlatform delta: %w", err)
 		}
@@ -1286,6 +1292,14 @@ func NewTransform(d Deltas) transformer.TransformationFunc[v4_0_17.ModelExport, 
 
 		if dst.UnitStateRelation, err = d.UnitStateRelation(ctx, src.UnitStateRelation, &src); err != nil {
 			return v4_1_0.ModelExport{}, errors.Errorf("UnitStateRelation delta: %w", err)
+		}
+
+		if dst.ApplicationExposedCidr, err = d.ApplicationExposedCidr(ctx, &src); err != nil {
+			return v4_1_0.ModelExport{}, errors.Errorf("ApplicationExposedCidr delta: %w", err)
+		}
+
+		if dst.ApplicationExposedSpace, err = d.ApplicationExposedSpace(ctx, &src); err != nil {
+			return v4_1_0.ModelExport{}, errors.Errorf("ApplicationExposedSpace delta: %w", err)
 		}
 
 		if dst.MachineReprovision, err = d.MachineReprovision(ctx, &src); err != nil {
