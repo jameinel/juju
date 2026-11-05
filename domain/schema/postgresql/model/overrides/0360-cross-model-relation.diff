@@ -1,8 +1,5 @@
 --- 0360-cross-model-relation-auto.sql
 +++ 0360-cross-model-relation.sql
-@@ -1,1 +1,1 @@
--    JOIN relation_status AS rs ON oc.remote_relation_uuid = rs.relation_uuid AND rs.relation_status_type_id = 1
-+    JOIN relation_status AS rs ON oc.remote_relation_uuid = rs.relation_uuid AND rs.relation_status_type_id = '1'
 @@ -1,3 +1,3 @@
 -    CONSTRAINT fk_offer_connection_uuid
 +    CONSTRAINT fk_offer_connection_application_uuid
