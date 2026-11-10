@@ -3202,7 +3202,7 @@ SELECT uuid, created_at
 FROM   resource
 WHERE  charm_resource_name = $1
 AND    charm_uuid = $2
-AND    COALESCE(revision, '') = COALESCE($3, '') -- Revision may be NULL
+AND    (revision = $3 OR (revision IS NULL AND CAST($3 AS INTEGER) IS NULL))
 AND    origin_type_id = $4
 AND    state_id = 0 -- "available"
 `, res.Name, charmUUID, NullableRevision(res.Revision), OriginTypeID(res.Origin.String())).Scan(
