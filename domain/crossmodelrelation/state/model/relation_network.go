@@ -111,7 +111,7 @@ func (st *State) GetRelationNetworkIngress(ctx context.Context, relationUUID str
 	}
 
 	selectStmt, err := st.Prepare(`
-SELECT &cidr.*
+SELECT rni.cidr AS &cidr.cidr
 FROM   relation_network_ingress AS rni
 WHERE  rni.relation_uuid = $uuid.uuid
 ORDER BY rni.cidr
