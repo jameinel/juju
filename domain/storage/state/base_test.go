@@ -371,7 +371,7 @@ func (s *baseSuite) newPersistentModelVolume(
 
 	_, err := s.DB().Exec(`
 INSERT INTO storage_volume (uuid, volume_id, life_id, provision_scope_id, persistent)
-VALUES ($1, $2, 0, $3, 1)
+VALUES ($1, $2, 0, $3, TRUE)
 	`,
 		volumeUUID.String(), volumeID, domainstorage.ProvisionScopeModel)
 	c.Assert(err, tc.ErrorIsNil)
