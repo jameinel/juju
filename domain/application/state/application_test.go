@@ -4739,8 +4739,8 @@ func (s *applicationStateSuite) checkNoApplicationSequence(c *tc.C, appName stri
 	c.Helper()
 
 	row := s.DB().QueryRow(
-		"SELECT EXISTS(SELECT 1 FROM sequence WHERE namespace = CONCAT('application_', $1))",
-		appName,
+		"SELECT EXISTS(SELECT 1 FROM sequence WHERE namespace = $1)",
+		"application_"+appName,
 	)
 	var exists bool
 	err := row.Scan(&exists)
@@ -4752,8 +4752,8 @@ func (s *applicationStateSuite) checkApplicationSequence(c *tc.C, appName string
 	c.Helper()
 
 	row := s.DB().QueryRow(
-		"SELECT value FROM sequence WHERE namespace = CONCAT('application_', $1)",
-		appName,
+		"SELECT value FROM sequence WHERE namespace = $1",
+		"application_"+appName,
 	)
 	var got int
 	err := row.Scan(&got)
