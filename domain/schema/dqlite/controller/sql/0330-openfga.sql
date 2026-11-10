@@ -38,7 +38,7 @@ CREATE TABLE openfga_tuple (
     condition_name TEXT NOT NULL DEFAULT '',
     condition_context BLOB,
     ulid TEXT NOT NULL,
-    inserted_at TIMESTAMP NOT NULL DEFAULT (STRFTIME('%Y-%m-%d %H:%M:%f', 'NOW')),
+    inserted_at TIMESTAMP NOT NULL DEFAULT (CURRENT_TIMESTAMP),
     PRIMARY KEY (store_id, object_type, object_id, relation, user_object_type, user_object_id, user_relation)
 );
 

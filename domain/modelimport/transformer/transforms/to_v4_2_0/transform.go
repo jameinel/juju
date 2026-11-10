@@ -19,6 +19,8 @@ import (
 // Engineers implement this interface in deltas.go; the package will not
 // compile until every method has a receiver.
 type Deltas interface {
+	// Charm: struct shape changed in 4.2.0.
+	Charm(ctx context.Context, src []v4_1_0.Charm, model *v4_1_0.ModelExport) ([]v4_2_0.Charm, error)
 	// CharmMetadata: struct shape changed in 4.2.0.
 	CharmMetadata(ctx context.Context, src []v4_1_0.CharmMetadata, model *v4_1_0.ModelExport) ([]v4_2_0.CharmMetadata, error)
 	// CharmScriptlet: new table in 4.2.0; derive from *v4_1_0.ModelExport.
@@ -280,11 +282,6 @@ func NewTransform(d Deltas) transformer.TransformationFunc[v4_1_0.ModelExport, v
 		dst.ChangeLogWitness = make([]v4_2_0.ChangeLogWitness, len(src.ChangeLogWitness))
 		for i := range src.ChangeLogWitness {
 			dst.ChangeLogWitness[i] = v4_2_0.ChangeLogWitness(src.ChangeLogWitness[i])
-		}
-
-		dst.Charm = make([]v4_2_0.Charm, len(src.Charm))
-		for i := range src.Charm {
-			dst.Charm[i] = v4_2_0.Charm(src.Charm[i])
 		}
 
 		dst.CharmAction = make([]v4_2_0.CharmAction, len(src.CharmAction))
@@ -1300,6 +1297,10 @@ func NewTransform(d Deltas) transformer.TransformationFunc[v4_1_0.ModelExport, v
 		dst.WorkloadStatusValue = make([]v4_2_0.WorkloadStatusValue, len(src.WorkloadStatusValue))
 		for i := range src.WorkloadStatusValue {
 			dst.WorkloadStatusValue[i] = v4_2_0.WorkloadStatusValue(src.WorkloadStatusValue[i])
+		}
+
+		if dst.Charm, err = d.Charm(ctx, src.Charm, &src); err != nil {
+			return v4_2_0.ModelExport{}, errors.Errorf("Charm delta: %w", err)
 		}
 
 		if dst.CharmMetadata, err = d.CharmMetadata(ctx, src.CharmMetadata, &src); err != nil {

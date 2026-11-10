@@ -21,6 +21,33 @@ var _ Deltas = deltas{}
 // 4.1.0 -> 4.2.0 transform.
 func NewDeltas() Deltas { return deltas{} }
 
+// Charm leaves InsertionOrder at 0. A 4.1.0 model has no charm insertion order
+// sequence, so the first charm added after import is also given 0, and
+// create_time orders charms with equal values.
+func (d deltas) Charm(
+	_ context.Context,
+	src []v4_1_0.Charm,
+	_ *v4_1_0.ModelExport,
+) ([]v4_2_0.Charm, error) {
+	result := make([]v4_2_0.Charm, len(src))
+	for i, ch := range src {
+		result[i] = v4_2_0.Charm{
+			UUID:            ch.UUID,
+			ArchivePath:     ch.ArchivePath,
+			ObjectStoreUUID: ch.ObjectStoreUUID,
+			Available:       ch.Available,
+			Version:         ch.Version,
+			LxdProfile:      ch.LxdProfile,
+			SourceID:        ch.SourceID,
+			Revision:        ch.Revision,
+			ArchitectureID:  ch.ArchitectureID,
+			ReferenceName:   ch.ReferenceName,
+			CreateTime:      ch.CreateTime,
+		}
+	}
+	return result, nil
+}
+
 func (d deltas) CharmMetadata(
 	_ context.Context,
 	src []v4_1_0.CharmMetadata,
