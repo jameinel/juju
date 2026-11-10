@@ -1486,7 +1486,7 @@ func (s *applicationSuite) checkNoApplicationSequence(c *tc.C, appName string) {
 
 	// Ensure that there are no sequences left for the application.
 	row := s.DB().QueryRow(`
-SELECT EXISTS(SELECT 1 FROM sequence WHERE namespace = CONCAT('application_', $1))`, appName)
+SELECT EXISTS(SELECT 1 FROM sequence WHERE namespace = $1)`, "application_"+appName)
 	var exists bool
 	err := row.Scan(&exists)
 	c.Assert(err, tc.ErrorIsNil)
@@ -1498,7 +1498,7 @@ func (s *applicationSuite) checkApplicationSequence(c *tc.C, appName string, amo
 
 	// Ensure that there are no sequences left for the application.
 	row := s.DB().QueryRow(`
-SELECT COUNT(*) FROM sequence WHERE namespace = CONCAT('application_', $1)`, appName)
+SELECT COUNT(*) FROM sequence WHERE namespace = $1`, "application_"+appName)
 	var count int
 	err := row.Scan(&count)
 	c.Assert(err, tc.ErrorIsNil)
