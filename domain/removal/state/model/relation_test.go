@@ -148,7 +148,7 @@ func (s *relationSuite) TestRelationRemovalNormalSuccess(c *tc.C) {
 
 	st := NewState(s.TxnRunnerFactory(), loggertesting.WrapCheckLog(c))
 
-	when := time.Now().UTC()
+	when := time.Now().UTC().Truncate(time.Microsecond)
 	err := st.RelationScheduleRemoval(
 		c.Context(), "removal-uuid", relUUID.String(), false, when,
 	)
@@ -177,7 +177,7 @@ func (s *relationSuite) TestRelationRemovalNormalSuccess(c *tc.C) {
 func (s *relationSuite) TestRelationRemovalNotExistsSuccess(c *tc.C) {
 	st := NewState(s.TxnRunnerFactory(), loggertesting.WrapCheckLog(c))
 
-	when := time.Now().UTC()
+	when := time.Now().UTC().Truncate(time.Microsecond)
 	err := st.RelationScheduleRemoval(
 		c.Context(), "removal-uuid", "some-relation-uuid", true, when,
 	)
