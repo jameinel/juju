@@ -25,6 +25,7 @@ import (
 	domainstorage "github.com/juju/juju/domain/storage"
 	loggertesting "github.com/juju/juju/internal/logger/testing"
 	internalstorage "github.com/juju/juju/internal/storage"
+	coretesting "github.com/juju/juju/internal/testing"
 )
 
 type unitSuite struct {
@@ -512,7 +513,7 @@ func (s *unitSuite) TestUnitRemovalNormalSuccess(c *tc.C) {
 
 	st := NewState(s.TxnRunnerFactory(), loggertesting.WrapCheckLog(c))
 
-	when := time.Now().UTC().Truncate(time.Microsecond)
+	when := coretesting.DatabaseNow()
 	err := st.UnitScheduleRemoval(
 		c.Context(), "removal-uuid", unitUUID.String(), false, when,
 	)
@@ -628,7 +629,7 @@ VALUES ($1, $2, $3, $4)`,
 func (s *unitSuite) TestUnitRemovalNotExistsSuccess(c *tc.C) {
 	st := NewState(s.TxnRunnerFactory(), loggertesting.WrapCheckLog(c))
 
-	when := time.Now().UTC().Truncate(time.Microsecond)
+	when := coretesting.DatabaseNow()
 	err := st.UnitScheduleRemoval(
 		c.Context(), "removal-uuid", "some-unit-uuid", true, when,
 	)
