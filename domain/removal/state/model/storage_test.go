@@ -24,6 +24,7 @@ import (
 	storageerrors "github.com/juju/juju/domain/storage/errors"
 	storageprovisioningerrors "github.com/juju/juju/domain/storageprovisioning/errors"
 	loggertesting "github.com/juju/juju/internal/logger/testing"
+	coretesting "github.com/juju/juju/internal/testing"
 )
 
 type storageSuite struct {
@@ -105,7 +106,7 @@ func (s *storageSuite) TestScheduleStorageAttachmentRemovalSuccess(c *tc.C) {
 
 	st := NewState(s.TxnRunnerFactory(), loggertesting.WrapCheckLog(c))
 
-	when := time.Now().UTC().Truncate(time.Microsecond)
+	when := coretesting.DatabaseNow()
 	err := st.StorageAttachmentScheduleRemoval(
 		c.Context(), "removal-uuid", attachment, false, when,
 	)
@@ -579,7 +580,7 @@ func (s *storageSuite) TestStorageInstanceScheduleRemoval(c *tc.C) {
 
 	st := NewState(s.TxnRunnerFactory(), loggertesting.WrapCheckLog(c))
 
-	when := time.Now().UTC().Truncate(time.Microsecond)
+	when := coretesting.DatabaseNow()
 	err := st.StorageInstanceScheduleRemoval(
 		c.Context(), "removal-uuid", attachment, false, when,
 	)
@@ -699,7 +700,7 @@ func (s *storageSuite) TestVolumeScheduleRemovalSuccess(c *tc.C) {
 
 	st := NewState(s.TxnRunnerFactory(), loggertesting.WrapCheckLog(c))
 
-	when := time.Now().UTC().Truncate(time.Microsecond)
+	when := coretesting.DatabaseNow()
 	err := st.VolumeScheduleRemoval(
 		c.Context(), "removal-uuid", volUUID, false, when,
 	)
@@ -882,7 +883,7 @@ func (s *storageSuite) TestFilesystemScheduleRemovalSuccess(c *tc.C) {
 
 	st := NewState(s.TxnRunnerFactory(), loggertesting.WrapCheckLog(c))
 
-	when := time.Now().UTC().Truncate(time.Microsecond)
+	when := coretesting.DatabaseNow()
 	err := st.FilesystemScheduleRemoval(
 		c.Context(), "removal-uuid", fsUUID, false, when,
 	)
@@ -1219,7 +1220,7 @@ func (s *storageSuite) TestFilesystemAttachmentScheduleRemoval(c *tc.C) {
 
 	st := NewState(s.TxnRunnerFactory(), loggertesting.WrapCheckLog(c))
 
-	when := time.Now().UTC().Truncate(time.Microsecond)
+	when := coretesting.DatabaseNow()
 	err := st.FilesystemAttachmentScheduleRemoval(
 		c.Context(), "removal-uuid", fsaUUID, false, when,
 	)
@@ -1381,7 +1382,7 @@ func (s *storageSuite) TestVolumeAttachmentScheduleRemoval(c *tc.C) {
 
 	st := NewState(s.TxnRunnerFactory(), loggertesting.WrapCheckLog(c))
 
-	when := time.Now().UTC().Truncate(time.Microsecond)
+	when := coretesting.DatabaseNow()
 	err := st.VolumeAttachmentScheduleRemoval(
 		c.Context(), "removal-uuid", vaUUID, false, when,
 	)
@@ -1960,7 +1961,7 @@ func (s *storageSuite) TestVolumeAttachmentPlanScheduleRemoval(c *tc.C) {
 
 	st := NewState(s.TxnRunnerFactory(), loggertesting.WrapCheckLog(c))
 
-	when := time.Now().UTC().Truncate(time.Microsecond)
+	when := coretesting.DatabaseNow()
 	err := st.VolumeAttachmentPlanScheduleRemoval(
 		c.Context(), "removal-uuid", vapUUID, false, when,
 	)
