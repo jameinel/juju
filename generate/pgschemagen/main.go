@@ -1,13 +1,6 @@
 // Copyright 2026 Canonical Ltd.
 // Licensed under the AGPLv3, see LICENCE file for details.
 
-// pgschemagen generates the PostgreSQL controller and model schemas from
-// the dqlite schemas in domain/schema. It translates every dqlite patch,
-// including the Go-built triggers, to one PostgreSQL patch file, applies
-// any hand-written override diffs, then reorders statements so that foreign
-// key targets and view sources exist when they are referenced.
-//
-// It is run by go generate in domain/schema.
 package main
 
 import (
