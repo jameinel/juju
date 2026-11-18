@@ -1,10 +1,6 @@
 // Copyright 2026 Canonical Ltd.
 // Licensed under the AGPLv3, see LICENCE file for details.
 
-// Package connsource provides the connection details for the external
-// database backend. Callers read the details through the Source interface
-// so that the agent.conf backed implementation can later be replaced by a
-// relation or secret backed one that supports credential rotation.
 package connsource
 
 import (
