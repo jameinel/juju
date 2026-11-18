@@ -46,18 +46,16 @@ func (s *bootstrapSuite) TestDqliteInitialiserResolvesBindAddress(c *tc.C) {
 		},
 		loggertesting.WrapCheckLog(c),
 	)
+	var got string
 	err := initialiser.Initialise(c.Context(), tc.Must0(c, coremodel.NewUUID),
 		func(ctx context.Context, controller, _ database.TxnRunner) error {
 			return controller.StdTxn(ctx, func(ctx context.Context, tx *sql.Tx) error {
-				var got string
-				err := tx.QueryRowContext(ctx, "SELECT dqlite_bind_address FROM controller_node").Scan(&got)
-				c.Assert(err, tc.ErrorIsNil)
-				c.Check(got, tc.Equals, bindAddress)
-				return nil
+				return tx.QueryRowContext(ctx, "SELECT dqlite_bind_address FROM controller_node").Scan(&got)
 			})
 		},
 	)
 	c.Assert(err, tc.ErrorIsNil)
+	c.Check(got, tc.Equals, bindAddress)
 	c.Check(mgr.addressOption, tc.Equals, bindAddress)
 }
 
