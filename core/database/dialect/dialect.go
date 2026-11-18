@@ -1,9 +1,6 @@
 // Copyright 2026 Canonical Ltd.
 // Licensed under the AGPLv3, see LICENCE file for details.
 
-// Package dialect describes the SQL dialects of the databases that Juju
-// supports. It has no dependencies, so that both the database schema
-// machinery and the database test suites can share it.
 package dialect
 
 // Dialect describes the SQL that differs between database backends when
