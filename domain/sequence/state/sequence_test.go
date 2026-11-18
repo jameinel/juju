@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/juju/juju/domain"
+	"github.com/juju/juju/domain/schema"
 	schematesting "github.com/juju/juju/domain/schema/testing"
 	domainsequence "github.com/juju/juju/domain/sequence"
 	"github.com/juju/juju/internal/database"
@@ -21,8 +22,7 @@ import (
 	"github.com/juju/juju/internal/errors"
 )
 
-// These SQLite/Dqlite fixtures check the allocation contract, not SQL
-// acceptance or execution on PostgreSQL.
+// These fixtures check the allocation contract on each test backend.
 type sequenceSuite struct {
 	schematesting.ModelSuite
 
@@ -145,7 +145,7 @@ func (s *sequenceSuite) TestSequenceAllocationRollback(c *tc.C) {
 // TestSequenceAllocationStaleSnapshot checks that write conflicts are retryable
 // and that retrying does not lose or duplicate committed allocations.
 func (s *sequenceSuite) TestSequenceAllocationStaleSnapshot(c *tc.C) {
-	if !dqlite.Enabled {
+	if schematesting.BackendForTest() != schema.BackendPostgreSQL && !dqlite.Enabled {
 		var mode string
 		err := s.DB().QueryRowContext(c.Context(), "PRAGMA journal_mode=WAL").Scan(&mode)
 		c.Assert(err, tc.ErrorIsNil)
@@ -180,7 +180,7 @@ SELECT &sequence.value FROM sequence WHERE namespace = $sequence.namespace
 		c.Assert(err, tc.ErrorIsNil)
 
 		err = s.TxnRunner().Txn(c.Context(), func(ctx context.Context, tx *sqlair.TX) error {
-			_, err := NextValue(ctx, s.state, tx, domainsequence.StaticNamespace("competing"))
+			_, err := NextValue(ctx, s.state, tx, test.namespace)
 			return err
 		})
 		c.Assert(err, tc.ErrorIsNil)
@@ -206,16 +206,16 @@ SELECT &sequence.value FROM sequence WHERE namespace = $sequence.namespace
 		})
 		c.Assert(err, tc.ErrorIsNil)
 		if test.batch {
-			c.Check(values, tc.DeepEquals, []uint64{8, 9, 10})
+			c.Check(values, tc.DeepEquals, []uint64{9, 10, 11})
 		} else {
-			c.Check(value, tc.Equals, uint64(0))
+			c.Check(value, tc.Equals, uint64(1))
 		}
 	}
 
 	stored, err := state.GetSequencesForExport(c.Context())
 	c.Assert(err, tc.ErrorIsNil)
 	c.Check(stored, tc.DeepEquals, map[string]uint64{
-		"seed": 0, "new": 0, "existing": 10, "competing": 1,
+		"seed": 0, "new": 1, "existing": 11,
 	})
 }
 
@@ -226,15 +226,32 @@ func (s *sequenceSuite) TestSequenceAllocationNotApplied(c *tc.C) {
 	err := state.ImportSequences(c.Context(), map[string]uint64{"existing": 4})
 	c.Assert(err, tc.ErrorIsNil)
 
-	err = s.TxnRunner().StdTxn(c.Context(), func(ctx context.Context, tx *sql.Tx) error {
-		for _, query := range []string{
-			`CREATE TRIGGER ignore_sequence_insert BEFORE INSERT ON sequence
+	queries := []string{
+		`CREATE TRIGGER ignore_sequence_insert BEFORE INSERT ON sequence
 WHEN NEW.namespace = 'new'
 BEGIN SELECT RAISE(IGNORE); END`,
-			`CREATE TRIGGER ignore_sequence_update BEFORE UPDATE ON sequence
+		`CREATE TRIGGER ignore_sequence_update BEFORE UPDATE ON sequence
 WHEN NEW.namespace = 'existing'
 BEGIN SELECT RAISE(IGNORE); END`,
-		} {
+	}
+	if schematesting.BackendForTest() == schema.BackendPostgreSQL {
+		queries = []string{`
+CREATE FUNCTION ignore_sequence_write() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF (TG_OP = 'INSERT' AND NEW.namespace = 'new')
+       OR (TG_OP = 'UPDATE' AND NEW.namespace = 'existing') THEN
+        RETURN NULL;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER ignore_sequence_write BEFORE INSERT OR UPDATE ON sequence
+FOR EACH ROW EXECUTE FUNCTION ignore_sequence_write();
+`}
+	}
+	err = s.TxnRunner().StdTxn(c.Context(), func(ctx context.Context, tx *sql.Tx) error {
+		for _, query := range queries {
 			if _, err := tx.ExecContext(ctx, query); err != nil {
 				return err
 			}
