@@ -78,7 +78,7 @@ func (s *driverSuite) TestSessionRoleSurvivesPoolReuse(c *tc.C) {
 	err := s.db.QueryRowContext(c.Context(), `SELECT current_user`).Scan(&first)
 	c.Assert(err, tc.ErrorIsNil)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		var got string
 		err := s.db.QueryRowContext(c.Context(), `SELECT current_user`).Scan(&got)
 		c.Assert(err, tc.ErrorIsNil)
@@ -114,7 +114,7 @@ func (s *driverSuite) TestPreparedStatement(c *tc.C) {
 	c.Assert(err, tc.ErrorIsNil)
 	defer stmt.Close()
 
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		_, err = stmt.ExecContext(c.Context(),
 			sql.Named("sqlair_1", fmt.Sprintf("n%d", i)), sql.Named("sqlair_0", i))
 		c.Assert(err, tc.ErrorIsNil)
