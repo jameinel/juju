@@ -292,8 +292,8 @@ func (s *driverSuite) TestSerializationFailureRetried(c *tc.C) {
 	)
 	attempts := 0
 	err = runner.Retry(ctx, func() error {
+		attempts++
 		return runner.StdTxn(ctx, s.db, func(ctx context.Context, tx *sql.Tx) error {
-			attempts++
 			if attempts < 3 {
 				return &pgconn.PgError{Code: "40001"}
 			}
