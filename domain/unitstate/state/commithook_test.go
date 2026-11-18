@@ -2107,8 +2107,9 @@ func (s *commitHookSuite) TestUpdateSecretsWithExpireTimeOnlyLatestRevision(c *t
 
 	c.Assert(s.state.CommitHookChanges(ctx, arg), tc.ErrorIsNil)
 
-	expiries := make(map[string]time.Time)
+	var expiries map[string]time.Time
 	err := s.TxnRunner().StdTxn(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		expiries = make(map[string]time.Time)
 		rows, err := tx.QueryContext(ctx,
 			"SELECT revision_uuid, expire_time FROM secret_revision_expire")
 		if err != nil {
