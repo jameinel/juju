@@ -45,40 +45,31 @@ func (s *bootstrapPostgresSuite) SetUpTest(c *tc.C) {
 }
 
 func (s *bootstrapPostgresSuite) TestBootstrapPostgres(c *tc.C) {
-	var called bool
+	var (
+		called       bool
+		count        int
+		controllerID string
+		nodeID       sql.NullString
+		bindAddress  sql.NullString
+		schemaName   string
+	)
 	check := func(ctx context.Context, controller, model coredatabase.TxnRunner) error {
 		called = true
 		err := controller.StdTxn(ctx, func(ctx context.Context, tx *sql.Tx) error {
-			var count int
-			err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM lease_type").Scan(&count)
-			c.Assert(err, tc.ErrorIsNil)
-			c.Check(count, tc.Equals, 3)
-
-			var (
-				controllerID string
-				nodeID       sql.NullString
-				bindAddress  sql.NullString
-			)
-			err = tx.QueryRowContext(ctx,
+			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM lease_type").Scan(&count); err != nil {
+				return err
+			}
+			return tx.QueryRowContext(ctx,
 				"SELECT controller_id, dqlite_node_id, dqlite_bind_address FROM controller_node",
 			).Scan(&controllerID, &nodeID, &bindAddress)
-			c.Assert(err, tc.ErrorIsNil)
-			c.Check(controllerID, tc.Equals, "0")
-			c.Check(nodeID.Valid, tc.IsFalse)
-			c.Check(bindAddress.Valid, tc.IsFalse)
-			return nil
 		})
 		if err != nil {
 			return err
 		}
 		return model.StdTxn(ctx, func(ctx context.Context, tx *sql.Tx) error {
-			var schemaName string
-			err := tx.QueryRowContext(ctx,
+			return tx.QueryRowContext(ctx,
 				"SELECT table_schema FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'change_log'",
 			).Scan(&schemaName)
-			c.Assert(err, tc.ErrorIsNil)
-			c.Check(schemaName, tc.Equals, s.placement.SchemaName(s.modelUUID.String()))
-			return nil
 		})
 	}
 
@@ -86,6 +77,11 @@ func (s *bootstrapPostgresSuite) TestBootstrapPostgres(c *tc.C) {
 	err := initialiser.Initialise(c.Context(), s.modelUUID, check)
 	c.Assert(err, tc.ErrorIsNil)
 	c.Check(called, tc.IsTrue)
+	c.Check(count, tc.Equals, 3)
+	c.Check(controllerID, tc.Equals, "0")
+	c.Check(nodeID.Valid, tc.IsFalse)
+	c.Check(bindAddress.Valid, tc.IsFalse)
+	c.Check(schemaName, tc.Equals, s.placement.SchemaName(s.modelUUID.String()))
 
 	for _, ns := range []string{coredatabase.ControllerNS, s.modelUUID.String()} {
 		exists, err := postgresql.SchemaExists(c.Context(), s.admin, s.placement.SchemaName(ns))
