@@ -572,6 +572,7 @@ func (s *stateSuite) TestAllowCloudTypeIdempotent(c *tc.C) {
 
 	var ids []int
 	err = s.TxnRunner().StdTxn(c.Context(), func(ctx context.Context, tx *sql.Tx) error {
+		ids = nil
 		rows, err := tx.QueryContext(ctx, "SELECT id FROM cloud_type WHERE type = ?", "dummy")
 		if err != nil {
 			return err
