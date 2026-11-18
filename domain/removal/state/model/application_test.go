@@ -314,6 +314,7 @@ func (s *applicationSuite) TestEnsureApplicationOnMultipleMachines(c *tc.C) {
 	} {
 		rows, err := s.DB().QueryContext(c.Context(), check.query)
 		c.Assert(err, tc.ErrorIsNil)
+		defer rows.Close()
 		var uuids []string
 		for rows.Next() {
 			var uuid string
