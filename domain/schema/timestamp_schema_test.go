@@ -84,6 +84,7 @@ RETURNING scheduled_for, scheduled_for = CURRENT_TIMESTAMP`,
 	for _, test := range tests {
 		rows, err := db.QueryContext(c.Context(), test.query)
 		c.Assert(err, tc.ErrorIsNil, tc.Commentf("%s", test.name))
+		defer rows.Close()
 		var count int
 		for rows.Next() {
 			var timestamp time.Time
