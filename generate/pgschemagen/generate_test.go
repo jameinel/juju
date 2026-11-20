@@ -184,6 +184,7 @@ CREATE TABLE node (id INT PRIMARY KEY, parent_id INT,
 func (s *generatorSuite) TestRejectUnsupportedForeignKeys(c *tc.C) {
 	for _, src := range []string{
 		`CREATE TABLE t (id INT, FOREIGN KEY (id) REFERENCES future (id));`,
+		`CREATE TABLE t (id INT, FOREIGN KEY (id) REFERENCES future (id)); CREATE TABLE future (id INT PRIMARY KEY);`,
 		`CREATE TABLE t (id INT, FOREIGN KEY (missing) REFERENCES t (id));`,
 		`CREATE TABLE t (id INT, FOREIGN KEY (id) REFERENCES t (missing));`,
 		`CREATE TABLE t (id INT, FOREIGN KEY (id) REFERENCES t (id));`,
@@ -201,6 +202,7 @@ func (s *generatorSuite) TestRejectUnsupportedForeignKeys(c *tc.C) {
 		`CREATE TABLE t (id INT PRIMARY KEY, CONSTRAINT same FOREIGN KEY (id) REFERENCES t (id), CONSTRAINT same FOREIGN KEY (id) REFERENCES t (id));`,
 		`CREATE TABLE t (id INT PRIMARY KEY, CONSTRAINT wrong_pkey FOREIGN KEY (id) REFERENCES t (id));`,
 		`CREATE TABLE p (id INT); CREATE INDEX i ON p (id); CREATE TABLE t (id INT, FOREIGN KEY (id) REFERENCES p (id));`,
+		`CREATE TABLE p (id INT); CREATE TABLE t (id INT, FOREIGN KEY (id) REFERENCES p (id)); CREATE UNIQUE INDEX p_key ON p (id);`,
 	} {
 		_, err := newTranslator().translatePatch(src)
 		c.Check(err, tc.NotNil, tc.Commentf("%s", src))
@@ -441,15 +443,16 @@ func (s *generatorSuite) TestRealAssembledSources(c *tc.C) {
 			early.sources = early.sources[:3]
 			out, err := generate(early, nil)
 			c.Assert(err, tc.ErrorIsNil)
-			lease := out["sql/0002-0002-lease.sql"]
+			lease, ok := out["sql/0002-0020-lease.sql"]
+			c.Assert(ok, tc.IsTrue)
 			c.Check(strings.Contains(lease, `FOREIGN KEY ("lease_type_id") REFERENCES "lease_type" ("id")`), tc.IsTrue)
 			c.Check(strings.Contains(lease, `FOREIGN KEY ("lease_uuid") REFERENCES "lease" ("uuid")`), tc.IsTrue)
 		}
 		_, err := generate(ns, nil)
 		// Full-schema generation is deliberately unavailable at this checkpoint.
-		want := "(?s)controller source dqlite/controller/sql/0003-changelog.sql: INTEGER PRIMARY KEY allocation is not implemented.*"
+		want := "(?s)controller source dqlite/controller/sql/0030-changelog.sql: INTEGER PRIMARY KEY allocation is not implemented.*"
 		if ns.name == "model" {
-			want = "(?s)model source dqlite/model/sql/0001-changelog.sql: INTEGER PRIMARY KEY allocation is not implemented.*"
+			want = "(?s)model source dqlite/model/sql/0010-changelog.sql: INTEGER PRIMARY KEY allocation is not implemented.*"
 		}
 		c.Check(err, tc.ErrorMatches, want)
 	}
