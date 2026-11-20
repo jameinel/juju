@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -73,11 +74,10 @@ func generate(ns namespace, overrides map[string]string) (output, error) {
 		}
 	}
 
-	ordered, err := orderPatches(translated)
-	if err != nil {
-		return nil, fmt.Errorf("%s: ordering: %w", ns.name, err)
+	if err := validatePatches(translated, names); err != nil {
+		return nil, fmt.Errorf("%s: dependency validation: %w", ns.name, err)
 	}
-	for i, text := range ordered {
+	for i, text := range translated {
 		text, err := normaliseSQL(text)
 		if err != nil {
 			return nil, fmt.Errorf("%s patch %s: %w", ns.name, names[i], err)
@@ -115,28 +115,34 @@ func normaliseSQL(src string) (string, error) {
 	return render(toks), nil
 }
 
-// patchNames names each patch NNNN-<slug>, where NNNN is its 0-based index.
-// SQL file patches come first and keep their file's slug; the Go-built
-// trigger patches that follow are named after the table they watch.
+// patchNames preserves SQL source filenames, including their numbering gaps.
+// Go-built trigger patches continue the numbering after the last SQL file,
+// distinguishing multiple patches watching the same table.
 func patchNames(ns namespace) ([]string, error) {
 	if len(ns.sqlFiles) > len(ns.patches) {
 		return nil, fmt.Errorf("%s: %d SQL files but only %d patches", ns.name, len(ns.sqlFiles), len(ns.patches))
 	}
 	names := make([]string, len(ns.patches))
 	seen := make(map[string]bool)
+	lastNumber := -1
+	for _, file := range ns.sqlFiles {
+		number, _, ok := strings.Cut(file, "-")
+		n, err := strconv.Atoi(number)
+		if !ok || err != nil || n < 0 {
+			return nil, fmt.Errorf("%s: invalid SQL patch filename %s", ns.name, file)
+		}
+		lastNumber = max(lastNumber, n)
+	}
 	for i := range ns.patches {
-		var slug string
 		if i < len(ns.sqlFiles) {
-			stem := strings.TrimSuffix(ns.sqlFiles[i], ".sql")
-			_, slug, _ = strings.Cut(stem, "-")
+			names[i] = strings.TrimSuffix(ns.sqlFiles[i], ".sql")
 		} else {
 			table, err := triggerTable(ns.patches[i])
 			if err != nil {
 				return nil, fmt.Errorf("%s patch %d: %w", ns.name, i, err)
 			}
-			slug = "triggers-" + table
+			names[i] = fmt.Sprintf("%04d-triggers-%s", lastNumber+1+i-len(ns.sqlFiles), table)
 		}
-		names[i] = fmt.Sprintf("%04d-%s", i, slug)
 		if seen[names[i]] {
 			return nil, fmt.Errorf("%s: duplicate patch name %s", ns.name, names[i])
 		}
