@@ -1,0 +1,8 @@
+--- 0220-unit-auto.sql
++++ 0220-unit.sql
+@@ -1,1 +1,1 @@
+-JOIN model AS m;
++CROSS JOIN model AS m;
+@@ -1,1 +1,1 @@
+-JOIN model AS m -- this is a singleton
++CROSS JOIN model AS m -- this is a singleton

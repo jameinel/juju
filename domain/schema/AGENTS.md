@@ -41,8 +41,14 @@ These rules apply to `domain/schema/` and its sub-packages and supplement the
   `NNNN-<slug>-auto.sql`; copy that file outside the generated tree, edit the
   copy, and produce a unified diff from `-auto.sql` to the edited copy. Commit
   both the `.diff` and `-auto.sql`, then regenerate.
-- Override diffs apply before foreign-key and view ordering. Exact hunk context
-  must match, although line offsets may change. Stale diffs and unsupported
+- Override diffs apply before strict dependency validation. Source statement
+  order is preserved: referenced tables and matching keys, view sources and
+  trigger/function dependencies must exist before their consumers. Valid table
+  self-references are allowed; forward references are errors, not relocated.
+  Generated base patches retain the source SQL filenames and numbering gaps;
+  Go-built trigger patches continue numbering after the final SQL patch.
+  Exact hunk context must match, although line offsets may change.
+  Stale diffs and unsupported
   `.PATCH.sql` files fail generation. When a dqlite fix makes an override
   obsolete, remove its `.diff` and regenerate; stale generated files are removed.
 - `ControllerDDL()` and `ModelDDL()` remain dqlite. Backend-aware callers use

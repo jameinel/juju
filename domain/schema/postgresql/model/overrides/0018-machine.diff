@@ -1,5 +1,0 @@
---- 0018-machine-auto.sql
-+++ 0018-machine.sql
-@@ -65 +65 @@
--JOIN agent_version AS av;
-+CROSS JOIN agent_version AS av;

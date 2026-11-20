@@ -4,8 +4,10 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -164,62 +166,168 @@ WHEN NEW.n < OLD.n BEGIN SELECT RAISE(ABORT, 'backwards'); END;`,
 	c.Check(strings.Contains(changeLogLock, "IF NEW.id IS NULL THEN"), tc.IsTrue)
 }
 
-func (s *generatorSuite) TestOrdering(c *tc.C) {
+func (s *generatorSuite) TestDependencyValidation(c *tc.C) {
 	for _, test := range []struct {
 		name    string
 		patches []string
-		moved   []string
+		err     string
 	}{
+		{"prior FK", []string{
+			"CREATE TABLE parent (id BIGINT PRIMARY KEY);",
+			"CREATE TABLE child (id BIGINT REFERENCES parent (id));",
+		}, ""},
+		{"prior composite key", []string{
+			"CREATE TABLE parent (a BIGINT, b BIGINT); CREATE UNIQUE INDEX parent_key ON parent (a, b);",
+			"CREATE TABLE child (a BIGINT, b BIGINT, FOREIGN KEY (a, b) REFERENCES parent (a, b));",
+		}, ""},
+		{"self reference", []string{
+			"CREATE TABLE t (id BIGINT PRIMARY KEY, parent BIGINT REFERENCES t (id));",
+		}, ""},
+		{"implicit primary key", []string{
+			"CREATE TABLE parent (id BIGINT PRIMARY KEY); CREATE TABLE child (id BIGINT REFERENCES parent);",
+		}, ""},
+		{"prior view", []string{
+			"CREATE TABLE t (id BIGINT);",
+			"CREATE VIEW v1 AS WITH x AS (SELECT * FROM t) SELECT * FROM x; CREATE VIEW v2 AS SELECT * FROM v1;",
+		}, ""},
+		{"ordered trigger", []string{
+			"CREATE TABLE t (id BIGINT); CREATE TABLE log (id BIGINT);",
+			"CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO log VALUES (NEW.id); UPDATE t SET id = NEW.id; RETURN NEW; END; $$;",
+			"CREATE TRIGGER trg AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();",
+		}, ""},
 		{"forward FK", []string{
 			"CREATE TABLE a (id BIGINT PRIMARY KEY, b BIGINT, FOREIGN KEY (b) REFERENCES b (id));",
 			"CREATE TABLE b (id BIGINT PRIMARY KEY); INSERT INTO b VALUES (1);",
-		}, []string{`ALTER TABLE "a" ADD FOREIGN KEY (b) REFERENCES b (id);`}},
-		{"unique index", []string{
+		}, `.*patch 0000-fixture statement 1: foreign key of a:.*forward reference.*`},
+		{"same patch FK", []string{
+			"CREATE TABLE a (b BIGINT REFERENCES b (id)); CREATE TABLE b (id BIGINT PRIMARY KEY);",
+		}, `.*foreign key of a:.*forward reference.*`},
+		{"forward unique index", []string{
 			"CREATE TABLE b (id BIGINT); CREATE TABLE a (b BIGINT, FOREIGN KEY (b) REFERENCES b (id));",
 			"CREATE UNIQUE INDEX idx_b ON b (id);",
-		}, []string{`ALTER TABLE "a" ADD FOREIGN KEY (b) REFERENCES b (id);`}},
+		}, `.*no earlier unique key.*`},
+		{"same patch unique index", []string{
+			"CREATE TABLE b (id BIGINT); CREATE TABLE a (b BIGINT REFERENCES b (id)); CREATE UNIQUE INDEX idx_b ON b (id);",
+		}, `.*no earlier unique key.*`},
+		{"expression index is not a key", []string{
+			"CREATE TABLE b (id BIGINT); CREATE UNIQUE INDEX idx_b ON b (id + 1); CREATE TABLE a (b BIGINT REFERENCES b (id));",
+		}, `.*no earlier unique key.*`},
+		{"partial index is not a key", []string{
+			"CREATE TABLE b (id BIGINT); CREATE UNIQUE INDEX idx_b ON b (id) WHERE id > 0; CREATE TABLE a (b BIGINT REFERENCES b (id));",
+		}, `.*no earlier unique key.*`},
 		{"cycle", []string{
 			"CREATE TABLE a (id BIGINT PRIMARY KEY, b BIGINT, FOREIGN KEY (b) REFERENCES b (id));",
 			"CREATE TABLE b (id BIGINT PRIMARY KEY, a BIGINT, FOREIGN KEY (a) REFERENCES a (id));",
-		}, []string{`ALTER TABLE "a" ADD FOREIGN KEY (b) REFERENCES b (id);`,
-			`ALTER TABLE "b" ADD FOREIGN KEY (a) REFERENCES a (id);`}},
-		{"views", []string{
-			"CREATE VIEW v2 AS SELECT * FROM v1; CREATE VIEW v1 AS WITH x AS (SELECT * FROM t) SELECT * FROM x;",
+		}, `.*forward reference or cycle.*`},
+		{"forward view", []string{
+			"CREATE VIEW v AS SELECT * FROM t;",
 			"CREATE TABLE t (id BIGINT); INSERT INTO t VALUES (1);",
-		}, []string{"CREATE VIEW v1", "CREATE VIEW v2"}},
-		{"same patch", []string{
+		}, `.*view v:.*forward reference.*`},
+		{"same patch view", []string{
 			"CREATE VIEW v AS SELECT * FROM t; CREATE TABLE t (id BIGINT); INSERT INTO t VALUES (1);",
-		}, []string{"CREATE VIEW v"}},
+		}, `.*view v:.*forward reference.*`},
+		{"view cycle", []string{
+			"CREATE VIEW a AS SELECT * FROM b; CREATE VIEW b AS SELECT * FROM a;",
+		}, `.*forward reference or cycle.*`},
+		{"dangling view", []string{"CREATE VIEW v AS SELECT * FROM missing;"}, `.*dangling reference.*`},
+		{"dangling FK", []string{"CREATE TABLE t (id BIGINT REFERENCES missing (id));"}, `.*dangling reference.*`},
+		{"missing target key", []string{
+			"CREATE TABLE b (id BIGINT); CREATE TABLE a (b BIGINT REFERENCES b);",
+		}, `.*missing or mismatched target key.*`},
+		{"missing target column", []string{
+			"CREATE TABLE b (id BIGINT PRIMARY KEY); CREATE TABLE a (b BIGINT REFERENCES b (missing));",
+		}, `.*missing target column.*`},
+		{"forward function source", []string{
+			"CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO log VALUES (NEW.id); RETURN NEW; END; $$;",
+			"CREATE TABLE log (id BIGINT);",
+		}, `.*function f:.*forward reference.*`},
+		{"dangling function source", []string{
+			"CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN DELETE FROM missing; RETURN NEW; END; $$;",
+		}, `.*function f:.*dangling reference.*`},
+		{"same patch function source", []string{
+			"CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE log SET id = NEW.id; RETURN NEW; END; $$; CREATE TABLE log (id BIGINT);",
+		}, `.*function f:.*forward reference.*`},
+		{"forward function call", []string{
+			"CREATE FUNCTION a() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM b(); RETURN NEW; END; $$;",
+			"CREATE FUNCTION b() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$;",
+		}, `.*function a:.*forward reference.*`},
+		{"dangling function call", []string{
+			"CREATE FUNCTION a() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM missing(); RETURN NEW; END; $$;",
+		}, `.*function a:.*dangling reference.*`},
+		{"prior function call", []string{
+			"CREATE FUNCTION a() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$;",
+			"CREATE FUNCTION b() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM a(); RETURN NEW; END; $$;",
+		}, ""},
+		{"function cycle", []string{
+			"CREATE FUNCTION a() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM b(); RETURN NEW; END; $$;",
+			"CREATE FUNCTION b() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM a(); RETURN NEW; END; $$;",
+		}, `.*forward reference or cycle.*`},
+		{"forward trigger function", []string{
+			"CREATE TABLE t (id BIGINT); CREATE TRIGGER trg AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();",
+			"CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$;",
+		}, `.*trigger trg:.*forward reference.*`},
+		{"dangling trigger function", []string{
+			"CREATE TABLE t (id BIGINT); CREATE TRIGGER trg AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION missing();",
+		}, `.*trigger trg:.*dangling reference.*`},
+		{"forward trigger table", []string{
+			"CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$;",
+			"CREATE TRIGGER trg AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION f(); CREATE TABLE t (id BIGINT);",
+		}, `.*trigger trg:.*forward reference.*`},
+		{"forward index table", []string{
+			"CREATE INDEX idx ON t (id); CREATE TABLE t (id BIGINT);",
+		}, `.*index idx:.*forward reference.*`},
 	} {
-		out, err := orderPatches(test.patches)
-		c.Assert(err, tc.ErrorIsNil, tc.Commentf("%s", test.name))
-		c.Check(len(out), tc.Equals, len(test.patches))
-		last := out[len(out)-1]
-		previous := -1
-		for _, text := range test.moved {
-			at := strings.Index(last, text)
-			c.Check(at > previous, tc.IsTrue, tc.Commentf("%s: %s", test.name, last))
-			previous = at
+		names := make([]string, len(test.patches))
+		for i := range names {
+			names[i] = fmt.Sprintf("%04d-fixture", i)
 		}
-		if len(out) > 1 {
-			c.Check(strings.Contains(out[0], "FOREIGN KEY"), tc.IsFalse)
-			c.Check(strings.Contains(out[0], "CREATE VIEW"), tc.IsFalse)
+		before := slices.Clone(test.patches)
+		err := validatePatches(test.patches, names)
+		if test.err == "" {
+			c.Check(err, tc.ErrorIsNil, tc.Commentf("%s", test.name))
+		} else {
+			c.Check(err, tc.ErrorMatches, test.err, tc.Commentf("%s", test.name))
 		}
-		c.Check(strings.Index(last, "INSERT INTO") < strings.Index(last, "-- Moved"), tc.IsTrue)
+		c.Check(test.patches, tc.DeepEquals, before)
 	}
 }
 
-func (s *generatorSuite) TestOrderingErrors(c *tc.C) {
-	for _, test := range []struct{ src, err string }{
-		{"CREATE TABLE a (b BIGINT, FOREIGN KEY (b) REFERENCES missing (id));", `.*dangling reference.*`},
-		{"CREATE VIEW a AS SELECT * FROM b; CREATE VIEW b AS SELECT * FROM a;", `.*view cycle.*`},
-		{"CREATE VIEW a AS SELECT * FROM missing;", `.*dangling reference.*`},
-		{"CREATE TABLE a (b BIGINT, FOREIGN KEY (b) REFERENCES b (id)); CREATE TABLE b (id BIGINT);",
-			`.*no unique key.*`},
-	} {
-		_, err := orderPatches([]string{test.src})
-		c.Check(err, tc.ErrorMatches, test.err)
+func (s *generatorSuite) TestGenerationPreservesSourceOrder(c *tc.C) {
+	ns := namespace{
+		name:     "test",
+		sqlFiles: []string{"0010-parent.sql", "0040-child.sql"},
+		patches: []string{
+			"CREATE TABLE parent (id INT PRIMARY KEY); INSERT INTO parent VALUES (1);",
+			"CREATE TABLE child (id INT REFERENCES parent (id)); CREATE VIEW v AS SELECT * FROM child;",
+		},
 	}
+	out, err := generate(ns, nil)
+	c.Assert(err, tc.ErrorIsNil)
+	c.Check(out["sql/0010-parent.sql"], tc.Equals, generatedHeader+
+		"CREATE TABLE parent (id BIGINT PRIMARY KEY); INSERT INTO parent VALUES (1);")
+	c.Check(out["sql/0040-child.sql"], tc.Equals, generatedHeader+
+		"CREATE TABLE child (id BIGINT REFERENCES parent (id)); CREATE VIEW v AS SELECT * FROM child;")
+
+	ns.patches[0], ns.patches[1] = ns.patches[1], ns.patches[0]
+	out, err = generate(ns, nil)
+	c.Check(err, tc.ErrorMatches, `test: dependency validation: patch 0010-parent statement 1:.*forward reference.*`)
+	c.Check(out, tc.IsNil)
+}
+
+func (s *generatorSuite) TestPatchNames(c *tc.C) {
+	ns := namespace{
+		name: "test", sqlFiles: []string{"0010-base.sql", "0040-next.sql"},
+		patches: []string{"", "",
+			"CREATE TRIGGER first AFTER INSERT ON t BEGIN SELECT 1; END;",
+			"CREATE TRIGGER second AFTER UPDATE ON t BEGIN SELECT 1; END;",
+		},
+	}
+	names, err := patchNames(ns)
+	c.Assert(err, tc.ErrorIsNil)
+	c.Check(names, tc.DeepEquals, []string{"0010-base", "0040-next", "0041-triggers-t", "0042-triggers-t"})
+	again, err := patchNames(ns)
+	c.Assert(err, tc.ErrorIsNil)
+	c.Check(again, tc.DeepEquals, names)
 }
 
 func (s *generatorSuite) TestDiff(c *tc.C) {
