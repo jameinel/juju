@@ -11,6 +11,7 @@ import (
 	"github.com/canonical/sqlair"
 	"github.com/juju/tc"
 
+	"github.com/juju/juju/core/database/dialect"
 	applicationerrors "github.com/juju/juju/domain/application/errors"
 	"github.com/juju/juju/domain/life"
 	removalstate "github.com/juju/juju/domain/removal/state/model"
@@ -350,15 +351,18 @@ func (s *stateSuite) TestUpdateUnitStateRelation(c *tc.C) {
 
 	c.Check(gotState, tc.DeepEquals, expState)
 
+	typeQuery := `SELECT typeof("key") FROM unit_state_relation WHERE unit_uuid = $1 LIMIT 1`
+	expectedType := "integer"
+	if s.SchemaDialect() == dialect.PostgreSQL {
+		typeQuery = `SELECT pg_typeof("key")::text FROM unit_state_relation WHERE unit_uuid = $1 LIMIT 1`
+		expectedType = "bigint"
+	}
 	var keyType string
 	err = s.TxnRunner().StdTxn(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx,
-			`SELECT typeof("key") FROM unit_state_relation WHERE unit_uuid = $1 LIMIT 1`,
-			s.unitUUID,
-		).Scan(&keyType)
+		return tx.QueryRowContext(ctx, typeQuery, s.unitUUID).Scan(&keyType)
 	})
 	c.Assert(err, tc.ErrorIsNil)
-	c.Check(keyType, tc.Equals, "integer")
+	c.Check(keyType, tc.Equals, expectedType)
 }
 
 func (s *stateSuite) TestUpdateUnitStateRelationEmptyMap(c *tc.C) {
