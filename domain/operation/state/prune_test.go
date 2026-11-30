@@ -15,6 +15,7 @@ import (
 	"github.com/dustin/go-humanize"
 	"github.com/juju/tc"
 
+	"github.com/juju/juju/core/database/dialect"
 	internaluuid "github.com/juju/juju/internal/uuid"
 )
 
@@ -558,8 +559,27 @@ func (s *pruneBySizeSuite) TestEstimateOperationSizeSchema(c *tc.C) {
 		"object_store_metadata_path": {"path TEXT", "metadata_uuid TEXT"},
 	}
 	for table, expected := range tables {
-		rows := s.queryRows(c, `SELECT pti.name, pti.type
-FROM pragma_table_info($1) AS pti ORDER BY pti.cid`, table)
+		query := `SELECT pti.name, pti.type
+FROM pragma_table_info($1) AS pti ORDER BY pti.cid`
+		if s.SchemaDialect() == dialect.PostgreSQL {
+			query = `SELECT column_name AS name, UPPER(data_type) AS type
+FROM information_schema.columns
+WHERE table_schema = current_schema() AND table_name = $1
+ORDER BY ordinal_position`
+			expectedPG := make([]string, len(expected))
+			for i, column := range expected {
+				name, typ, _ := strings.Cut(column, " ")
+				switch typ {
+				case "INT", "INTEGER":
+					typ = "BIGINT"
+				case "DATETIME", "TIMESTAMP":
+					typ = "TIMESTAMP WITH TIME ZONE"
+				}
+				expectedPG[i] = name + " " + typ
+			}
+			expected = expectedPG
+		}
+		rows := s.queryRows(c, query, table)
 		var columns []string
 		for _, row := range rows {
 			columns = append(columns, fmt.Sprintf("%s %s", row["name"], row["type"]))
@@ -593,7 +613,7 @@ func (s *pruneBySizeSuite) TestEstimateOperationSizeRepresentativeData(c *tc.C) 
 		task := s.addOperationTask(c, op)
 		taskID := fmt.Sprintf("task-%d", i)
 		s.query(c, `UPDATE operation SET operation_id = $1, summary = $2, execution_group = $3,
-			enqueued_at = $4, started_at = $5, completed_at = $6, parallel = 1
+			enqueued_at = $4, started_at = $5, completed_at = $6, parallel = TRUE
 			WHERE uuid = $7`, 1000+i, summary, group, timestamp, timestamp, timestamp, op)
 		s.query(c, `UPDATE operation_task SET task_id = $1,
 			enqueued_at = $2, started_at = $3, completed_at = $4 WHERE uuid = $5`,
