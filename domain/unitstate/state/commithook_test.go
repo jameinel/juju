@@ -2297,7 +2297,7 @@ func (s *commitHookSuite) TestCreateSecretsApplicationOwned(c *tc.C) {
 func (s *commitHookSuite) addSecretReservation(c *tc.C, secretID, unitUUID string) {
 	s.query(c, `
 INSERT INTO secret_reservation (secret_id, unit_uuid, created_at)
-VALUES ($1, $2, DATETIME('now', 'utc'))`, secretID, unitUUID)
+VALUES ($1, $2, CURRENT_TIMESTAMP)`, secretID, unitUUID)
 }
 
 func (s *commitHookSuite) TestCreateSecretsConsumesMatchingReservation(c *tc.C) {
