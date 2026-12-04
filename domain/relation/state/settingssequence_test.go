@@ -8,6 +8,7 @@ import (
 
 	"github.com/juju/juju/domain/life"
 	domainrelation "github.com/juju/juju/domain/relation"
+	schematesting "github.com/juju/juju/domain/schema/testing"
 	domainsequence "github.com/juju/juju/domain/sequence"
 	sequencestate "github.com/juju/juju/domain/sequence/state"
 )
@@ -105,9 +106,13 @@ VALUES ($1, 'application-hash', 20), ($2, 'other-application-hash', 30)`, s.endp
 	firstUUID := min(s.relationUUID.String(), otherRelationUUID.String())
 	firstNamespace := domainsequence.MakePrefixNamespace(domainrelation.SettingsSequenceNamespace, firstUUID).String()
 	s.query(c, "INSERT INTO sequence (namespace, value) VALUES ($1, 3)", firstNamespace)
-	s.query(c, `CREATE TRIGGER reject_settings_sequence BEFORE INSERT ON sequence
-WHEN EXISTS (SELECT 1 FROM sequence AS s WHERE s.value > 3)
-BEGIN SELECT RAISE(ABORT, 'settings sequence write rejected'); END`)
+	s.query(c, schematesting.FailingTriggerSQL(schematesting.FailingTrigger{
+		Name:    "reject_settings_sequence",
+		Event:   "BEFORE INSERT",
+		Table:   "sequence",
+		When:    "EXISTS (SELECT 1 FROM sequence AS s WHERE s.value > 3)",
+		Message: "settings sequence write rejected",
+	}))
 
 	err := s.state.SetSettingsSequences(c.Context())
 	c.Check(err, tc.ErrorMatches, `.*settings sequence write rejected.*`)
