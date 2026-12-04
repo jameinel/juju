@@ -24,7 +24,8 @@ CREATE FUNCTION trg_log_relation_application_settings_hash_update() RETURNS trig
 LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.relation_endpoint_uuid != OLD.relation_endpoint_uuid OR
-	NEW.sha256 != OLD.sha256 THEN
+	NEW.sha256 != OLD.sha256 OR
+	NEW.revision != OLD.revision THEN
         INSERT INTO change_log (edit_type_id, namespace_id, changed, created_at)
         VALUES (2, 10029, OLD.relation_endpoint_uuid, now());
     END IF;

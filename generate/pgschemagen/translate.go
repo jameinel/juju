@@ -475,7 +475,7 @@ func significantIndexes(toks []token) []int {
 // patch using one needs an override.
 var unsupportedFunctions = []string{
 	"GROUP_CONCAT", "JULIANDAY", "UNIXEPOCH", "TYPEOF", "PRINTF", "INSTR",
-	"JSON", "JSON_EXTRACT", "JSON_EACH", "GLOB", "DATE", "TIME", "STRFTIME",
+	"JSON", "JSON_EXTRACT", "JSON_EACH", "GLOB", "DATE", "TIME",
 }
 
 // rewriteExpr applies the dialect rewrites that are valid anywhere in a
@@ -520,6 +520,28 @@ func rewriteExpr(toks []token) ([]token, error) {
 			}
 			out = append(out, token{kind: tokIdent, text: "now"},
 				token{kind: tokPunct, text: "("}, token{kind: tokPunct, text: ")"})
+			i = closeIdx
+		case isCall && t.is("STRFTIME"):
+			closeIdx, err := matchParen(toks, next)
+			if err != nil {
+				return nil, err
+			}
+			args := splitTopLevel(toks[next+1 : closeIdx])
+			if len(args) != 2 || render(trimTrivia(args[0])) != "'%Y-%m-%dT%H:%M:%SZ'" || len(trimTrivia(args[1])) == 0 {
+				return nil, fmt.Errorf("unsupported %s call", t.text)
+			}
+			value, err := rewriteExpr(trimTrivia(args[1]))
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, token{kind: tokIdent, text: "TO_CHAR"},
+				token{kind: tokPunct, text: "("}, token{kind: tokPunct, text: "("})
+			out = append(out, value...)
+			out = append(out, token{kind: tokPunct, text: ")"},
+				token{kind: tokIdent, text: " AT TIME ZONE "}, token{kind: tokString, text: "'UTC'"},
+				token{kind: tokPunct, text: ","}, token{kind: tokSpace, text: " "},
+				token{kind: tokString, text: `'YYYY-MM-DD"T"HH24:MI:SS"Z"'`},
+				token{kind: tokPunct, text: ")"})
 			i = closeIdx
 		case isCall && t.is("IIF"):
 			closeIdx, err := matchParen(toks, next)

@@ -158,7 +158,7 @@ var functionBuiltins = []string{
 	"if", "exists", "in", "values", "not", "and", "or", "case", "cast", "conflict",
 	"coalesce", "concat", "nullif", "now", "count", "min", "max", "greatest", "least",
 	"abs", "length", "octet_length", "lower", "upper", "substr", "substring",
-	"replace", "format", "quote_ident", "current_schema",
+	"replace", "format", "to_char", "quote_ident", "current_schema",
 	"pg_advisory_xact_lock", "hashtext", "hashtextextended",
 	"pg_get_serial_sequence", "nextval", "setval",
 }

@@ -74,6 +74,8 @@ func (s *generatorSuite) TestTranslation(c *tc.C) {
 			"SELECT CASE WHEN a = 1 THEN COALESCE(b, 2) ELSE CASE WHEN c THEN 3 ELSE 4 END END;"},
 		{"SELECT DATETIME('now'), DATETIME('now', 'utc'), CURRENT_TIMESTAMP;",
 			"SELECT now(), now(), CURRENT_TIMESTAMP;"},
+		{"SELECT STRFTIME('%Y-%m-%dT%H:%M:%SZ', NEW.expire_time);",
+			`SELECT TO_CHAR((NEW.expire_time) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"');`},
 		{"CREATE TABLE t (t DATETIME NOT NULL DEFAULT (CURRENT_TIMESTAMP));",
 			"CREATE TABLE t (t TIMESTAMPTZ NOT NULL DEFAULT (CURRENT_TIMESTAMP));"},
 		{`SELECT 'user DATETIME(''now'')', "constraint", u.user;`,
@@ -97,6 +99,7 @@ func (s *generatorSuite) TestTranslation(c *tc.C) {
 		"SELECT GROUP_CONCAT(n);", "SELECT DATETIME('now', '+1 day');",
 		"SELECT STRFTIME('%d', 'now');",
 		"SELECT STRFTIME('%Y-%m-%d %H:%M:%f', 'NOW', 'utc');",
+		"SELECT STRFTIME('%Y-%m-%dT%H:%M:%SZ', expiry, 'localtime');",
 		"SELECT STRFTIME();", "CREATE TABLE t (n UNKNOWN);",
 	} {
 		_, err := newTranslator().translatePatch(src)
