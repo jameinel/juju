@@ -57,7 +57,7 @@ func (s *unitSuite) TestUnitExists(c *tc.C) {
 
 func (s *unitSuite) TestUndeployedUnitScheduleRemoval(c *tc.C) {
 	st := NewState(s.TxnRunnerFactory(), loggertesting.WrapCheckLog(c))
-	when := time.Now().UTC()
+	when := coretesting.DatabaseNow()
 	err := st.UndeployedUnitScheduleRemoval(
 		c.Context(), "removal-uuid", "attachment-uuid", true, when,
 	)
@@ -85,7 +85,7 @@ WHERE  uuid = $1`, "removal-uuid")
 
 func (s *unitSuite) TestUndeployedUnitScheduleRemovalRoundTrip(c *tc.C) {
 	st := NewState(s.TxnRunnerFactory(), loggertesting.WrapCheckLog(c))
-	when := time.Now().UTC()
+	when := coretesting.DatabaseNow()
 	err := st.UndeployedUnitScheduleRemoval(
 		c.Context(), "removal-uuid", "attachment-uuid", false, when,
 	)
