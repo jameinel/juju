@@ -87,40 +87,37 @@ func (s *driverSuite) TestSessionRoleSurvivesPoolReuse(c *tc.C) {
 }
 
 func (s *driverSuite) TestPositionalPlaceholders(c *tc.C) {
-	_, err := s.db.ExecContext(c.Context(), `INSERT INTO parent (id, name) VALUES (?, ?)`, 1, "a")
+	_, err := s.db.ExecContext(c.Context(), `INSERT INTO parent (id, name) VALUES ($1, $2)`, 1, "a")
 	c.Assert(err, tc.ErrorIsNil)
 
 	var name string
-	err = s.db.QueryRowContext(c.Context(), `SELECT name FROM parent WHERE id = ? AND name = ?`, 1, "a").Scan(&name)
+	err = s.db.QueryRowContext(c.Context(), `SELECT name FROM parent WHERE id = $1 AND name = $2`, 1, "a").Scan(&name)
 	c.Assert(err, tc.ErrorIsNil)
 	c.Check(name, tc.Equals, "a")
 }
 
-func (s *driverSuite) TestNamedPlaceholdersRepeated(c *tc.C) {
-	_, err := s.db.ExecContext(c.Context(), `INSERT INTO parent (id, name) VALUES (@sqlair_0, @sqlair_1)`,
-		sql.Named("sqlair_1", "b"), sql.Named("sqlair_0", 2))
+func (s *driverSuite) TestNumberedPlaceholdersRepeated(c *tc.C) {
+	_, err := s.db.ExecContext(c.Context(), `INSERT INTO parent (id, name) VALUES ($1, $2)`, 2, "b")
 	c.Assert(err, tc.ErrorIsNil)
 
 	var n int
 	err = s.db.QueryRowContext(c.Context(),
-		`SELECT count(*) FROM parent WHERE id = @sqlair_0 OR id + 1 = @sqlair_0 OR name = @sqlair_1`,
-		sql.Named("sqlair_0", 2), sql.Named("sqlair_1", "b")).Scan(&n)
+		`SELECT count(*) FROM parent WHERE id = $1 OR id + 1 = $1 OR name = $2`, 2, "b").Scan(&n)
 	c.Assert(err, tc.ErrorIsNil)
 	c.Check(n, tc.Equals, 1)
 }
 
 func (s *driverSuite) TestPreparedStatement(c *tc.C) {
-	stmt, err := s.db.PrepareContext(c.Context(), `INSERT INTO parent (id, name) VALUES (@sqlair_0, @sqlair_1)`)
+	stmt, err := s.db.PrepareContext(c.Context(), `INSERT INTO parent (id, name) VALUES ($1, $2)`)
 	c.Assert(err, tc.ErrorIsNil)
 	defer stmt.Close()
 
 	for i := range 3 {
-		_, err = stmt.ExecContext(c.Context(),
-			sql.Named("sqlair_1", fmt.Sprintf("n%d", i)), sql.Named("sqlair_0", i))
+		_, err = stmt.ExecContext(c.Context(), i, fmt.Sprintf("n%d", i))
 		c.Assert(err, tc.ErrorIsNil)
 	}
 
-	rows, err := s.db.QueryContext(c.Context(), `SELECT id FROM parent WHERE name = ?`, "n2")
+	rows, err := s.db.QueryContext(c.Context(), `SELECT id FROM parent WHERE name = $1`, "n2")
 	c.Assert(err, tc.ErrorIsNil)
 	defer rows.Close()
 	c.Assert(rows.Next(), tc.IsTrue)
@@ -130,7 +127,7 @@ func (s *driverSuite) TestPreparedStatement(c *tc.C) {
 }
 
 func (s *driverSuite) TestWrongArgumentCount(c *tc.C) {
-	_, err := s.db.ExecContext(c.Context(), `INSERT INTO parent (id, name) VALUES (?, ?)`, 1)
+	_, err := s.db.ExecContext(c.Context(), `INSERT INTO parent (id, name) VALUES ($1, $2)`, 1)
 	c.Check(err, tc.NotNil)
 }
 
@@ -143,7 +140,7 @@ func (s *driverSuite) TestTimestamptzScannedInUTC(c *tc.C) {
 
 	in := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("x", 3*60*60))
 	var out time.Time
-	err = conn.QueryRowContext(c.Context(), `SELECT ?::timestamptz`, in).Scan(&out)
+	err = conn.QueryRowContext(c.Context(), `SELECT $1::timestamptz`, in).Scan(&out)
 	c.Assert(err, tc.ErrorIsNil)
 	c.Check(out.Location(), tc.Equals, time.UTC)
 	c.Check(out.Equal(in), tc.IsTrue)
@@ -185,6 +182,42 @@ WHERE id = $Parent.id OR name = $Parent.name`, Parent{})
 
 	err = sdb.Query(c.Context(), selectStmt, Parent{ID: 6, Name: "six"}).GetAll(&got)
 	c.Check(err, tc.ErrorIs, sqlair.ErrNoRows)
+}
+
+func (s *driverSuite) TestSqlairPositionalTransaction(c *tc.C) {
+	type Item struct {
+		ID    int    `db:"id"`
+		Label string `db:"label"`
+	}
+	type IDs []int
+
+	_, err := s.db.ExecContext(c.Context(), `CREATE TABLE item (id INT, label TEXT)`)
+	c.Assert(err, tc.ErrorIsNil)
+	db := sqlair.NewDB(s.db)
+	tx, err := db.Begin(c.Context(), nil)
+	c.Assert(err, tc.ErrorIsNil)
+	defer tx.Rollback()
+
+	insert, err := sqlair.Prepare(
+		`INSERT INTO item (id, label) VALUES ($Item.id, $M.label)`, Item{}, sqlair.M{})
+	c.Assert(err, tc.ErrorIsNil)
+	err = tx.Query(c.Context(), insert, []Item{{ID: 1}, {ID: 2}, {ID: 3}},
+		sqlair.M{"label": "shared"}).Run()
+	c.Assert(err, tc.ErrorIsNil)
+
+	selectStmt, err := sqlair.Prepare(`
+SELECT &Item.* FROM item
+WHERE id IN ($IDs[:]) AND label = $M.label
+  AND (id = $M.selected OR id <> $M.selected)
+  AND ('{"key": 1}'::jsonb ? $M.key)
+ORDER BY id`, Item{}, IDs{}, sqlair.M{})
+	c.Assert(err, tc.ErrorIsNil)
+	var got []Item
+	err = tx.Query(c.Context(), selectStmt, IDs{1, 3},
+		sqlair.M{"label": "shared", "selected": 1, "key": "key"}).GetAll(&got)
+	c.Assert(err, tc.ErrorIsNil)
+	c.Check(got, tc.DeepEquals, []Item{{ID: 1, Label: "shared"}, {ID: 3, Label: "shared"}})
+	c.Assert(tx.Commit(), tc.ErrorIsNil)
 }
 
 func (s *driverSuite) TestSqlairEmptySlice(c *tc.C) {
