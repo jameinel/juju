@@ -128,8 +128,6 @@ github.com/canonical/lxd v0.0.0-20260715195557-cb924b1ad286 h1:wsSt+RivTmMcr11Wq
 github.com/canonical/lxd v0.0.0-20260715195557-cb924b1ad286/go.mod h1:zWiWvpsf4b28yiOp8SlBUsxAlFTNgp4jM+1+QiEvc6I=
 github.com/canonical/pebble v1.32.1 h1:J8cA+zReABq9SYPzZsrHquFyxqqeCnHS/luIMdjBUyo=
 github.com/canonical/pebble v1.32.1/go.mod h1:XNeECUG0ice6CeSrd+Pr5NrP4T/E72z2HrT2eb/vOrw=
-github.com/canonical/sqlair v0.0.0-20260218132926-bd54c4999dea h1:m9TQ00PXBFNgp11bl7CFz7vnywKEcmWd+o325Ff7PfY=
-github.com/canonical/sqlair v0.0.0-20260218132926-bd54c4999dea/go.mod h1:odcb8D8AbEICcCVrHjzQg9i2rmWoFMyRTd0bt2dOGUQ=
 github.com/canonical/starform v0.0.0-20260521120235-5b4249f3efd2 h1:Z+B2YCDOtO9RhfITtJT788h75ZpN8HCkD0n5DvI519g=
 github.com/canonical/starform v0.0.0-20260521120235-5b4249f3efd2/go.mod h1:D0n/xpvuBbdMTygtdnratUr8kzXWo+FIayINJ/cOln8=
 github.com/canonical/starlark v0.0.0-20250127110116-8c33ed2b410b h1:ISGADlD3LiriT0n29QC1yeh3bhVhSeaa0/sxfv28JSo=
