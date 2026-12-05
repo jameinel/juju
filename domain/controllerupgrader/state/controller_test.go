@@ -250,7 +250,7 @@ func (s *controllerStateSuite) TestGetAllAgentStoreBinariesForStreamInvalidVersi
 	storeUUID := s.addObjectStore(c)
 	_, err := s.DB().ExecContext(c.Context(), `
 INSERT INTO agent_binary_store (version, architecture_id, object_store_uuid)
-VALUES (?, ?, ?)`, "invalid-version", int(domainagentbinary.AMD64), storeUUID.String())
+VALUES ($1, $2, $3)`, "invalid-version", int(domainagentbinary.AMD64), storeUUID.String())
 	c.Assert(err, tc.ErrorIsNil)
 
 	st := NewControllerState(s.TxnRunnerFactory())

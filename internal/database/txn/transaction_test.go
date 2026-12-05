@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/canonical/gomock/gomock"
+	"github.com/canonical/sqlair"
 	"github.com/juju/errors"
 	"github.com/juju/tc"
 	"github.com/mattn/go-sqlite3"
@@ -46,6 +47,41 @@ func (s *transactionRunnerSuite) TestTxn(c *tc.C) {
 		return nil
 	})
 	c.Assert(err, tc.ErrorIsNil)
+}
+
+func (s *transactionRunnerSuite) TestTxnSqlairPositionalBulk(c *tc.C) {
+	type Item struct {
+		ID    int    `db:"id"`
+		Label string `db:"label"`
+	}
+	type IDs []int
+
+	_, err := s.DB().ExecContext(c.Context(), `CREATE TABLE sqlair_binding_test (id INT, label TEXT)`)
+	c.Assert(err, tc.ErrorIsNil)
+	insert, err := sqlair.Prepare(
+		`INSERT INTO sqlair_binding_test (id, label) VALUES ($Item.id, $M.label)`, Item{}, sqlair.M{})
+	c.Assert(err, tc.ErrorIsNil)
+	selectStmt, err := sqlair.Prepare(`
+SELECT &Item.* FROM sqlair_binding_test
+WHERE id IN ($IDs[:]) AND label = $M.label
+  AND (id = $M.selected OR id <> $M.selected)
+ORDER BY id`, Item{}, IDs{}, sqlair.M{})
+	c.Assert(err, tc.ErrorIsNil)
+
+	var got []Item
+	runner := txn.NewRetryingTxnRunner()
+	err = runner.Txn(c.Context(), sqlair.NewDB(s.DB()), func(ctx context.Context, tx *sqlair.TX) error {
+		got = nil
+		err := tx.Query(ctx, insert, []Item{{ID: 1}, {ID: 2}, {ID: 3}},
+			sqlair.M{"label": "shared"}).Run()
+		if err != nil {
+			return err
+		}
+		return tx.Query(ctx, selectStmt, IDs{1, 3},
+			sqlair.M{"label": "shared", "selected": 1}).GetAll(&got)
+	})
+	c.Assert(err, tc.ErrorIsNil)
+	c.Check(got, tc.DeepEquals, []Item{{ID: 1, Label: "shared"}, {ID: 3, Label: "shared"}})
 }
 
 type logRecorder struct {

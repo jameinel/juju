@@ -429,7 +429,7 @@ func (s *stateSuite) leaseTimes(c *tc.C, name string) (time.Time, time.Time) {
 	err := s.DB().QueryRowContext(c.Context(), `
 SELECT start, expiry
 FROM lease
-WHERE name = ?`, name).Scan(&start, &expiry)
+WHERE name = $1`, name).Scan(&start, &expiry)
 	c.Assert(err, tc.ErrorIsNil)
 	return start, expiry
 }

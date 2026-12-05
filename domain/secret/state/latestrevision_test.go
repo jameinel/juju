@@ -85,7 +85,7 @@ func (s *stateSuite) TestUpdateSecretExpiryLatestRevision(c *tc.C) {
 SELECT sr.revision
 FROM   secret_revision_expire sre
 JOIN   secret_revision sr ON sr.uuid = sre.revision_uuid
-WHERE  sr.secret_id = ?`, uri.ID)
+WHERE  sr.secret_id = $1`, uri.ID)
 	c.Assert(err, tc.ErrorIsNil)
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {

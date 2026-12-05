@@ -467,7 +467,7 @@ func (s *controllerModelStateSuite) TestGetAllAgentStoreBinariesForStream(c *tc.
 		},
 	})
 
-	_, err = s.DB().ExecContext(c.Context(), `UPDATE agent_version SET stream_id = ?`,
+	_, err = s.DB().ExecContext(c.Context(), `UPDATE agent_version SET stream_id = $1`,
 		int(agentbinary.AgentStreamDevel))
 	c.Assert(err, tc.ErrorIsNil)
 	vals, err = st.GetAllAgentStoreBinariesForStream(c.Context(), agentbinary.AgentStreamDevel)
@@ -485,7 +485,7 @@ func (s *controllerModelStateSuite) TestGetAllAgentStoreBinariesForStreamInvalid
 	storeUUID := s.addObjectStore(c)
 	_, err := s.DB().ExecContext(c.Context(), `
 INSERT INTO agent_binary_store (version, architecture_id, object_store_uuid)
-VALUES (?, ?, ?)`, "invalid-version", int(agentbinary.AMD64), storeUUID.String())
+VALUES ($1, $2, $3)`, "invalid-version", int(agentbinary.AMD64), storeUUID.String())
 	c.Assert(err, tc.ErrorIsNil)
 
 	st := NewControllerModelState(s.TxnRunnerFactory())

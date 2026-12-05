@@ -109,7 +109,7 @@ func (s *linkLayerBaseSuite) addApplicationExposedEndpoint(c *tc.C, applicationU
 // addApplicationExposedSpace inserts a record exposing all endpoints of an
 // application to the given space.
 func (s *linkLayerBaseSuite) addApplicationExposedSpace(c *tc.C, applicationUUID, spaceUUID string) {
-	s.query(c, `INSERT INTO application_exposed_space (application_uuid, space_uuid) VALUES (?, ?)`,
+	s.query(c, `INSERT INTO application_exposed_space (application_uuid, space_uuid) VALUES ($1, $2)`,
 		applicationUUID, spaceUUID)
 }
 
