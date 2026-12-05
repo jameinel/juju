@@ -12,6 +12,7 @@ import (
 	coremodel "github.com/juju/juju/core/model"
 	controllerconfigbootstrap "github.com/juju/juju/domain/controllerconfig/bootstrap"
 	schematesting "github.com/juju/juju/domain/schema/testing"
+	"github.com/juju/juju/internal/database"
 	"github.com/juju/juju/internal/testing"
 )
 
@@ -110,7 +111,7 @@ func (s *bootstrapSuite) TestInsertInitialControllerServiceDuplicate(c *tc.C) {
 	c.Assert(err, tc.ErrorIsNil)
 
 	err = opt(c.Context(), s.TxnRunner(), s.NoopTxnRunner())
-	c.Check(err, tc.ErrorMatches, `.*UNIQUE constraint failed: controller_k8s_service.controller_uuid.*`)
+	c.Check(database.IsErrConstraintPrimaryKey(err), tc.IsTrue, tc.Commentf("error: %v", err))
 }
 
 // TestInsertInitialControllerServiceWithoutController checks that the foreign
@@ -119,5 +120,5 @@ func (s *bootstrapSuite) TestInsertInitialControllerServiceWithoutController(c *
 	err := InsertInitialControllerService(
 		testing.ControllerTag.Id(), "cluster", "", nil,
 	)(c.Context(), s.TxnRunner(), s.NoopTxnRunner())
-	c.Check(err, tc.ErrorMatches, `.*FOREIGN KEY constraint failed.*`)
+	c.Check(database.IsErrConstraintForeignKey(err), tc.IsTrue, tc.Commentf("error: %v", err))
 }

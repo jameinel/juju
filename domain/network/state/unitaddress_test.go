@@ -348,6 +348,10 @@ INSERT INTO ip_address (
 				// decoder does not map to the core empty-string scope.
 				scope = "unknown"
 			}
+			originID := 0
+			if addr.provider {
+				originID = 1
+			}
 			s.query(c, `
 INSERT INTO ip_address (
     uuid, net_node_uuid, device_uuid, address_value, type_id, scope_id,
@@ -356,7 +360,7 @@ INSERT INTO ip_address (
 SELECT $1, $2, $3, $4, $5, scope.id, $6, 0, $7
 FROM ip_address_scope AS scope
 WHERE scope.name = $8`, uuid.MustNewUUID().String(), nodeUUID, deviceUUID,
-				addr.value, typeID, addr.provider, addr.secondary, scope)
+				addr.value, typeID, originID, addr.secondary, scope)
 			allValues = append(allValues, addr.value)
 		}
 

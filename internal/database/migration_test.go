@@ -8,6 +8,7 @@ import (
 
 	"github.com/juju/tc"
 
+	"github.com/juju/juju/core/database/dialect"
 	"github.com/juju/juju/core/database/schema"
 	"github.com/juju/juju/internal/database/testing"
 	loggertesting "github.com/juju/juju/internal/logger/testing"
@@ -56,7 +57,13 @@ func (s *migrationSuite) TestRawNumberedPlaceholderBinding(c *tc.C) {
 		"SELECT $2, $1, $2", "first", "second",
 	).Scan(&first, &second, &repeated)
 	c.Assert(err, tc.ErrorIsNil)
-	c.Check(first, tc.Equals, "first")
-	c.Check(second, tc.Equals, "second")
-	c.Check(repeated, tc.Equals, "first")
+	if s.SchemaDialect() == dialect.PostgreSQL {
+		c.Check(first, tc.Equals, "second")
+		c.Check(second, tc.Equals, "first")
+		c.Check(repeated, tc.Equals, "second")
+	} else {
+		c.Check(first, tc.Equals, "first")
+		c.Check(second, tc.Equals, "second")
+		c.Check(repeated, tc.Equals, "first")
+	}
 }
