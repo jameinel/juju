@@ -652,7 +652,7 @@ func (s *exposedStateSuite) TestUnsetExposeSettingsAllScopes(c *tc.C) {
 func (s *exposedStateSuite) countExposedRows(c *tc.C, table string, appID coreapplication.UUID) int {
 	var count int
 	err := s.TxnRunner().StdTxn(c.Context(), func(ctx context.Context, tx *sql.Tx) error {
-		query := fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE application_uuid = ?`, table)
+		query := fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE application_uuid = $1`, table)
 		return tx.QueryRowContext(ctx, query, appID).Scan(&count)
 	})
 	c.Assert(err, tc.ErrorIsNil)
