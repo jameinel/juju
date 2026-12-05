@@ -336,3 +336,5 @@ exclude github.com/juju/tc v1.0.0
 
 // Needed to work around a broken transitive dependency of lxd, testcontainers-go/docker.
 replace github.com/opencontainers/runc => github.com/opencontainers/runc v1.1.3
+
+replace github.com/canonical/sqlair => github.com/jameinel/sqlair v0.0.0-20261114225044-ae3d19efe2c6
