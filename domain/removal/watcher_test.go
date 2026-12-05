@@ -122,7 +122,7 @@ func (s *watcherSuite) TestWatchRemovals(c *tc.C) {
 	harness.AddTest(c, func(c *tc.C) {
 		err := s.TxnRunner().StdTxn(c.Context(), func(ctx context.Context, tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `
-UPDATE removal SET entity_uuid = "rel-uuid-3" WHERE uuid = "job-uuid-1"
+UPDATE removal SET entity_uuid = 'rel-uuid-3' WHERE uuid = 'job-uuid-1'
 			`)
 			return err
 		})
@@ -137,7 +137,7 @@ UPDATE removal SET entity_uuid = "rel-uuid-3" WHERE uuid = "job-uuid-1"
 	harness.AddTest(c, func(c *tc.C) {
 		err := s.TxnRunner().StdTxn(c.Context(), func(ctx context.Context, tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `
-DELETE FROM removal WHERE uuid = "job-uuid-1"
+DELETE FROM removal WHERE uuid = 'job-uuid-1'
 			`)
 			return err
 		})
