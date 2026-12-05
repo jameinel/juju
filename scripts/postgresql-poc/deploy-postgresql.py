@@ -153,7 +153,13 @@ def main(argv=None):
     if args.root_disk_source:
         constraints += f" root-disk-source={args.root_disk_source}"
     try:
-        deploy(juju, args.profile, tls=ca_file is not None, constraints=constraints)
+        deploy(
+            juju,
+            args.profile,
+            tls=ca_file is not None,
+            constraints=constraints,
+            timeout=args.timeout,
+        )
         wait_settled(juju, args.timeout)
         set_patroni_parameters(juju, args.profile, args.timeout)
         if ca_file:
@@ -210,7 +216,7 @@ def parse_args(argv):
         "--timeout",
         type=int,
         default=1800,
-        help="seconds to wait for the model to settle (default: %(default)s)",
+        help="seconds for each provisioning wait (default: %(default)s)",
     )
     return parser.parse_args(argv)
 
@@ -230,8 +236,10 @@ class Juju:
     def add_model(self):
         self._run("add-model", "-c", self.controller, self.model, "--no-switch")
 
-    def status(self):
-        return json.loads(self._run("status", "-m", self.target, "--format=json"))
+    def status(self, timeout=None):
+        return json.loads(
+            self._run("status", "-m", self.target, "--format=json", timeout=timeout)
+        )
 
     def deploy(
         self, app, channel, config=None, constraints=None, storage=None, to=None
@@ -267,16 +275,18 @@ class Juju:
         out = self._run("run", "-m", self.target, unit, action, "--format=json")
         return json.loads(out)
 
-    def _run(self, *args, check=True):
+    def _run(self, *args, check=True, timeout=None):
         """Runs juju and returns its stdout, or None if it fails and not check.
 
         stdout is never included in errors: action results carry credentials.
         """
         cmd = [self.binary, *args]
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         except FileNotFoundError as e:
             raise DeployError(f"juju client {self.binary!r} not found") from e
+        except subprocess.TimeoutExpired as e:
+            raise DeployError(f"{' '.join(cmd[:2])} timed out") from e
         if result.returncode == 0:
             return result.stdout
         if not check:
@@ -286,7 +296,7 @@ class Juju:
         )
 
 
-def deploy(juju, profile, tls, constraints):
+def deploy(juju, profile, tls, constraints, timeout):
     if juju.model_exists():
         log(f"Using existing model {juju.target}")
     else:
@@ -304,10 +314,9 @@ def deploy(juju, profile, tls, constraints):
     else:
         log(f"Deploying {PG_APP} ({PG_CHANNEL}), profile {profile}")
         juju.deploy(PG_APP, PG_CHANNEL, config, constraints, charm_storage(profile))
-        status = juju.status()
     # The other applications only broker credentials and certificates, so
     # they share the postgresql machine rather than each taking one.
-    to = pg_machine(status)
+    to, status = wait_pg_machine(juju, timeout)
     if has_app(status, DI_APP):
         configured = juju.config_get(DI_APP, "database-name")
         if configured != DATABASE:
@@ -330,14 +339,37 @@ def deploy(juju, profile, tls, constraints):
         raise DeployError(f"{PG_APP} has TLS enabled; re-run with --tls-ca-file")
 
 
-def pg_machine(status):
-    """Returns the machine of the first postgresql unit."""
-    units = status.get("applications", {}).get(PG_APP, {}).get("units") or {}
-    for name in sorted(units):
-        machine = units[name].get("machine")
-        if machine:
-            return machine
-    raise DeployError(f"{PG_APP} has no unit with a machine")
+def wait_pg_machine(juju, timeout):
+    log(f"Waiting for the {PG_APP} machine to start")
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            status = juju.status(timeout=max(0, deadline - time.monotonic()))
+            units = status.get("applications", {}).get(PG_APP, {}).get("units") or {}
+            machine = next(
+                (
+                    units[name].get("machine")
+                    for name in sorted(units)
+                    if units[name].get("machine")
+                ),
+                None,
+            )
+            if machine:
+                state = (
+                    status.get("machines", {}).get(machine, {})
+                    .get("juju-status", {}).get("current", "unknown")
+                )
+                if state == "started":
+                    return machine, status
+                pending = f"{PG_APP} machine {machine}: {state}"
+            else:
+                pending = f"{PG_APP} has no unit with a machine"
+        except DeployError as e:
+            pending = str(e)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise DeployError(f"timed out waiting for: {pending}")
+        time.sleep(min(POLL_INTERVAL, remaining))
 
 
 def ensure_app(juju, status, app, channel, config=None, to=None):
