@@ -250,7 +250,7 @@ func (s *controllerStateSuite) TestGetLokiConfig(c *tc.C) {
 }
 
 func (s *controllerStateSuite) TestGetLokiConfigNullableInsecureSkipVerify(c *tc.C) {
-	s.runQuery(c, `INSERT INTO logging_loki_config (uuid, endpoint) VALUES (?, ?)`,
+	s.runQuery(c, `INSERT INTO logging_loki_config (uuid, endpoint) VALUES ($1, $2)`,
 		"loki-uuid-1", "https://loki.example.com/loki/api/v1/push")
 
 	for _, test := range []struct {
@@ -262,7 +262,7 @@ func (s *controllerStateSuite) TestGetLokiConfigNullableInsecureSkipVerify(c *tc
 		{name: "false", value: false, want: new(false)},
 		{name: "true", value: true, want: new(true)},
 	} {
-		s.runQuery(c, `UPDATE logging_loki_config SET insecure_skip_verify = ?`, test.value)
+		s.runQuery(c, `UPDATE logging_loki_config SET insecure_skip_verify = $1`, test.value)
 		config, err := s.state.GetLokiConfig(c.Context())
 		c.Assert(err, tc.ErrorIsNil)
 		if test.want == nil {

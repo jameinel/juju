@@ -145,7 +145,7 @@ func readClockLease(c *tc.C, db *sql.DB, name string) (string, string) {
 	err := db.QueryRowContext(c.Context(), `
 SELECT CAST(start AS TEXT), CAST(expiry AS TEXT)
 FROM lease
-WHERE name = ?`, name).Scan(&start, &expiry)
+WHERE name = $1`, name).Scan(&start, &expiry)
 	c.Assert(err, tc.ErrorIsNil)
 	return start, expiry
 }

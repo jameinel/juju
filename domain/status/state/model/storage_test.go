@@ -463,7 +463,7 @@ func (s *storageStatusSuite) TestStorageInstancesNullablePersistent(c *tc.C) {
 		{name: "true", persistent: true, expected: true},
 	} {
 		_, err := s.DB().ExecContext(c.Context(),
-			"UPDATE storage_volume SET persistent = ? WHERE uuid = ?",
+			"UPDATE storage_volume SET persistent = $1 WHERE uuid = $2",
 			test.persistent, volume.String())
 		c.Assert(err, tc.ErrorIsNil)
 

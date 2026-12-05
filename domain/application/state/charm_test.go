@@ -3454,10 +3454,10 @@ func (s *charmStateSuite) TestGetLatestPendingCharmhubCharmWithMultipleCharms(c 
 
 	var order0, order1 int
 	err := s.TxnRunner().StdTxn(c.Context(), func(ctx context.Context, tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, `SELECT insertion_order FROM charm WHERE uuid = ?`, id0.String()).Scan(&order0); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT insertion_order FROM charm WHERE uuid = $1`, id0.String()).Scan(&order0); err != nil {
 			return errors.Capture(err)
 		}
-		return tx.QueryRowContext(ctx, `SELECT insertion_order FROM charm WHERE uuid = ?`, id1.String()).Scan(&order1)
+		return tx.QueryRowContext(ctx, `SELECT insertion_order FROM charm WHERE uuid = $1`, id1.String()).Scan(&order1)
 	})
 	c.Assert(err, tc.ErrorIsNil)
 	c.Check(order1 > order0, tc.IsTrue)
@@ -3492,7 +3492,7 @@ func (s *charmStateSuite) TestGetLatestPendingCharmhubCharmWithEqualInsertionOrd
 			if err := insertCharmStateWithRevision(ctx, c, tx, ch.uuid, ch.revision); err != nil {
 				return errors.Capture(err)
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE charm SET create_time = ? WHERE uuid = ?`, ch.createTime, ch.uuid); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE charm SET create_time = $1 WHERE uuid = $2`, ch.createTime, ch.uuid); err != nil {
 				return errors.Capture(err)
 			}
 		}

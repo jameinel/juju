@@ -73,7 +73,7 @@ func (s *storeSuite) checkExpiryWithClockOffset(c *tc.C, offset time.Duration) {
 		{uuid: "pinned", expiry: now.Add(-time.Second)},
 	} {
 		_, err := db.ExecContext(c.Context(), `
-INSERT INTO lease (uuid, expiry) VALUES (?, ?)`,
+INSERT INTO lease (uuid, expiry) VALUES ($1, $2)`,
 			test.uuid, test.expiry.Format("2006-01-02 15:04:05"))
 		c.Assert(err, tc.ErrorIsNil)
 	}

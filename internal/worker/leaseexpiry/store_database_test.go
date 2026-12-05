@@ -39,7 +39,7 @@ func (s *databaseStoreSuite) TestExpireLeases(c *tc.C) {
 	} {
 		_, err = db.ExecContext(c.Context(), `
 INSERT INTO lease (uuid, lease_type_id, model_uuid, name, holder, start, expiry)
-VALUES (?, 1, 'model', ?, 'unit/0', '2000-01-01 00:00:00', ?)`,
+VALUES ($1, 1, 'model', $2, 'unit/0', '2000-01-01 00:00:00', $3)`,
 			entry.uuid, entry.uuid, entry.expiry)
 		c.Assert(err, tc.ErrorIsNil)
 	}

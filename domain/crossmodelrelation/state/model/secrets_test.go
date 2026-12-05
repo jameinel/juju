@@ -261,7 +261,7 @@ func (s *modelSecretsSuite) addRemoteSecretConsumerApplication(c *tc.C, offeredA
 
 	s.query(c, `
 INSERT INTO offer_connection (uuid, offer_uuid, remote_relation_uuid, username)
-VALUES (?, ?, ?, 'bob')`, synthAppUUID, offerUUID, relUUID)
+VALUES ($1, $2, $3, 'bob')`, synthAppUUID, offerUUID, relUUID)
 	s.query(c, `
 INSERT INTO application_remote_consumer (
     offer_connection_uuid,
@@ -269,7 +269,7 @@ INSERT INTO application_remote_consumer (
     consumer_application_uuid,
     consumer_model_uuid,
     life_id)
-VALUES (?, ?, ?, ?, 0)`,
+VALUES ($1, $2, $3, $4, 0)`,
 		synthAppUUID,
 		offeredAppUUID,
 		tc.Must(c, coreapplication.NewUUID),
