@@ -4,42 +4,19 @@
 package postgresql
 
 import (
-	"strconv"
 	"strings"
 )
 
-// param describes the source of one PostgreSQL parameter ($1, $2, ...) in a
-// rewritten query.
-type param struct {
-	// name is the sqlair parameter name, without the leading "@". It is empty
-	// for a positional "?" placeholder.
-	name string
-	// position is the 1-based index among the "?" placeholders. It is zero for
-	// named parameters.
-	position int
-}
-
-// rewrite converts "?" and "@sqlair_N" placeholders in query to "$N". A named
-// placeholder that is repeated maps to a single "$N". Placeholders inside
-// string literals, quoted identifiers, comments and dollar-quoted strings are
-// left untouched. The returned params slice has one entry per "$N", in order.
-//
+// rewrite leaves placeholders unchanged.
 // sqlair renders an empty slice input as "IN ()", which SQLite accepts and
 // PostgreSQL rejects. "IN ()" is rewritten to "= ANY ('{}')" and "NOT IN ()"
 // to "<> ALL ('{}')", which keep the SQLite results, including for a NULL
 // left operand. The rewrite assumes the IN operand is not itself the right
 // side of a comparison, as in "a = b IN ()", because "=" does not chain.
-//
-// A query that contains nothing to rewrite is returned unchanged with no
-// params.
-func rewrite(query string) (string, []param) {
+func rewrite(query string) string {
 	var (
-		sb      strings.Builder
-		params  []param
-		named   = map[string]int{}
-		qcount  int
-		i       int
-		changed bool
+		sb strings.Builder
+		i  int
 	)
 	n := len(query)
 
@@ -78,37 +55,11 @@ func rewrite(query string) (string, []param) {
 			}
 			sb.WriteByte(c)
 			i++
-		case c == '?':
-			qcount++
-			params = append(params, param{position: qcount})
-			sb.WriteByte('$')
-			sb.WriteString(strconv.Itoa(len(params)))
-			changed = true
-			i++
-		case c == '@':
-			end, ok := scanSqlairName(query, i)
-			if !ok {
-				sb.WriteByte(c)
-				i++
-				continue
-			}
-			name := query[i+1 : end]
-			idx, seen := named[name]
-			if !seen {
-				params = append(params, param{name: name})
-				idx = len(params)
-				named[name] = idx
-			}
-			sb.WriteByte('$')
-			sb.WriteString(strconv.Itoa(idx))
-			changed = true
-			i = end
 		case c == '(':
 			if end, ok := skipEmptyParens(query, i); ok {
 				if out, ok := rewriteEmptyIn(sb.String()); ok {
 					sb.Reset()
 					sb.WriteString(out)
-					changed = true
 					i = end
 					continue
 				}
@@ -121,10 +72,7 @@ func rewrite(query string) (string, []param) {
 		}
 	}
 
-	if !changed {
-		return query, nil
-	}
-	return sb.String(), params
+	return sb.String()
 }
 
 // skipQuoted returns the index just past the quoted section starting at
@@ -198,28 +146,6 @@ func skipDollarQuoted(s string, start int) (int, bool) {
 		return len(s), true
 	}
 	return i + 1 + end + len(tag), true
-}
-
-// scanSqlairName reports whether a sqlair placeholder, "@sqlair_" followed by
-// digits, starts at start. It returns the index just past it. Other uses of
-// "@", such as the PostgreSQL operators "@>" and "@@", are not placeholders.
-func scanSqlairName(s string, start int) (int, bool) {
-	const prefix = "@sqlair_"
-	if start > 0 && isIdentChar(s[start-1]) {
-		return 0, false
-	}
-	if !strings.HasPrefix(s[start:], prefix) {
-		return 0, false
-	}
-	i := start + len(prefix)
-	digits := i
-	for i < len(s) && isDigit(s[i]) {
-		i++
-	}
-	if i == digits || (i < len(s) && isIdentChar(s[i])) {
-		return 0, false
-	}
-	return i, true
 }
 
 // skipEmptyParens reports whether the "(" at start is followed by only

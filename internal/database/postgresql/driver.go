@@ -45,8 +45,7 @@ func WithSearchPath(schemas ...string) Option {
 }
 
 // NewConnector returns a driver.Connector for the PostgreSQL URL (or key/value
-// DSN) that rewrites sqlair and "?" placeholders and runs with
-// default_transaction_isolation=serializable.
+// DSN) that runs with default_transaction_isolation=serializable.
 //
 // The session role is never reset by this driver. The PostgreSQL charm
 // switches the login user to its owner role at login, and that is lost by
@@ -136,7 +135,7 @@ func (c *connector) Driver() driver.Driver {
 	return &pgDriver{}
 }
 
-// conn wraps a pgx stdlib connection, rewriting placeholders in queries.
+// conn wraps a pgx stdlib connection, rewriting empty membership lists.
 // Everything else (Close, Ping, BeginTx, ResetSession, CheckNamedValue) is
 // promoted from the pgx connection.
 type conn struct {
@@ -150,122 +149,15 @@ func (c *conn) Prepare(query string) (driver.Stmt, error) {
 
 // PrepareContext implements driver.ConnPrepareContext.
 func (c *conn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
-	rewritten, params := rewrite(query)
-	inner, err := c.Conn.PrepareContext(ctx, rewritten)
-	if err != nil {
-		return nil, err
-	}
-	return &stmt{Stmt: inner, params: params}, nil
+	return c.Conn.PrepareContext(ctx, rewrite(query))
 }
 
 // ExecContext implements driver.ExecerContext.
 func (c *conn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	rewritten, params := rewrite(query)
-	bound, err := bind(params, args)
-	if err != nil {
-		return nil, err
-	}
-	return c.Conn.ExecContext(ctx, rewritten, bound)
+	return c.Conn.ExecContext(ctx, rewrite(query), args)
 }
 
 // QueryContext implements driver.QueryerContext.
 func (c *conn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	rewritten, params := rewrite(query)
-	bound, err := bind(params, args)
-	if err != nil {
-		return nil, err
-	}
-	return c.Conn.QueryContext(ctx, rewritten, bound)
-}
-
-// stmt wraps a pgx prepared statement, mapping arguments onto the rewritten
-// query's parameters.
-type stmt struct {
-	driver.Stmt
-	params []param
-}
-
-// NumInput implements driver.Stmt.
-func (s *stmt) NumInput() int {
-	if s.params == nil {
-		return s.Stmt.NumInput()
-	}
-	return len(s.params)
-}
-
-// Exec implements driver.Stmt.
-func (s *stmt) Exec(args []driver.Value) (driver.Result, error) {
-	return s.ExecContext(context.Background(), valuesToNamed(args))
-}
-
-// Query implements driver.Stmt.
-func (s *stmt) Query(args []driver.Value) (driver.Rows, error) {
-	return s.QueryContext(context.Background(), valuesToNamed(args))
-}
-
-// ExecContext implements driver.StmtExecContext.
-func (s *stmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
-	bound, err := bind(s.params, args)
-	if err != nil {
-		return nil, err
-	}
-	return s.Stmt.(driver.StmtExecContext).ExecContext(ctx, bound)
-}
-
-// QueryContext implements driver.StmtQueryContext.
-func (s *stmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
-	bound, err := bind(s.params, args)
-	if err != nil {
-		return nil, err
-	}
-	return s.Stmt.(driver.StmtQueryContext).QueryContext(ctx, bound)
-}
-
-func valuesToNamed(args []driver.Value) []driver.NamedValue {
-	named := make([]driver.NamedValue, len(args))
-	for i, v := range args {
-		named[i] = driver.NamedValue{Ordinal: i + 1, Value: v}
-	}
-	return named
-}
-
-// bind arranges args to match the $N order of a rewritten query. Named
-// arguments are matched by name and "?" arguments by their order among the
-// unnamed arguments. With no params the query was not rewritten and args are
-// passed through untouched.
-func bind(params []param, args []driver.NamedValue) ([]driver.NamedValue, error) {
-	if params == nil {
-		return args, nil
-	}
-	if len(params) != len(args) {
-		return nil, fmt.Errorf("query has %d parameters but %d arguments were supplied", len(params), len(args))
-	}
-
-	named := make(map[string]driver.Value, len(args))
-	var positional []driver.Value
-	for _, a := range args {
-		if a.Name != "" {
-			named[a.Name] = a.Value
-		} else {
-			positional = append(positional, a.Value)
-		}
-	}
-
-	bound := make([]driver.NamedValue, len(params))
-	for i, p := range params {
-		var v driver.Value
-		if p.name != "" {
-			var ok bool
-			if v, ok = named[p.name]; !ok {
-				return nil, fmt.Errorf("missing argument for named parameter %q", p.name)
-			}
-		} else {
-			if p.position > len(positional) {
-				return nil, fmt.Errorf("missing argument for positional parameter %d", p.position)
-			}
-			v = positional[p.position-1]
-		}
-		bound[i] = driver.NamedValue{Ordinal: i + 1, Value: v}
-	}
-	return bound, nil
+	return c.Conn.QueryContext(ctx, rewrite(query), args)
 }
