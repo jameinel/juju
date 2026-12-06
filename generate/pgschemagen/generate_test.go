@@ -181,6 +181,205 @@ CREATE TABLE node (id INT PRIMARY KEY, parent_id INT,
 	c.Check(strings.Contains(got, `CONSTRAINT "parent_ref" FOREIGN KEY`), tc.IsTrue)
 }
 
+func (s *generatorSuite) TestExpressionAndPartialIndexes(c *tc.C) {
+	src := `CREATE TABLE user (id INT, name TEXT, removed BOOLEAN, phase INT);
+CREATE UNIQUE INDEX singleton ON user ((1)) WHERE phase < 2;
+CREATE UNIQUE INDEX active_user ON user (name) WHERE removed IS FALSE;
+CREATE UNIQUE INDEX named ON user (name) WHERE name IS NOT NULL AND name != '';
+CREATE UNIQUE INDEX phases ON user (id) WHERE phase NOT IN (7, 8, 10);
+CREATE UNIQUE INDEX missing ON user (id) WHERE name IS NULL;
+CREATE UNIQUE INDEX chosen ON user ((1)) WHERE phase = 0;`
+	got, err := newTranslator().translatePatch(src)
+	c.Assert(err, tc.ErrorIsNil)
+	for _, want := range []string{
+		`ON "user" ((1)) WHERE "phase" < 2`,
+		`ON "user" ("name") WHERE "removed" IS FALSE`,
+		`ON "user" ("name") WHERE "name" IS NOT NULL AND "name" != ''`,
+		`ON "user" ("id") WHERE "phase" NOT IN (7, 8, 10)`,
+		`ON "user" ("id") WHERE "name" IS NULL`,
+		`ON "user" ((1)) WHERE "phase" = 0`,
+	} {
+		c.Check(strings.Contains(got, want), tc.IsTrue, tc.Commentf("%s", got))
+	}
+}
+
+func (s *generatorSuite) TestCheckTranslation(c *tc.C) {
+	src := `CREATE TABLE t (
+		"key" TEXT, id INT, b BOOLEAN, other BOOLEAN, stamp DATETIME,
+		CONSTRAINT t_check_1 CHECK ("key" != ''),
+		CHECK (id >= -1 OR id IS NULL AND (b OR other = 0)),
+		CONSTRAINT nonempty CHECK ("key" <> ''),
+		CHECK (stamp IS NOT NULL),
+		CHECK (b = TRUE));`
+	got, err := newTranslator().translatePatch(src)
+	c.Assert(err, tc.ErrorIsNil)
+	for _, want := range []string{
+		`CONSTRAINT "t_check_1" CHECK ("key" != '')`,
+		`CONSTRAINT "t_check_2" CHECK (("id" >= -1 OR ("id" IS NULL AND (("b" OR "other" = FALSE)))))`,
+		`CONSTRAINT "nonempty" CHECK ("key" <> '')`,
+		`CONSTRAINT "t_check_3" CHECK ("stamp" IS NOT NULL)`,
+		`CONSTRAINT "t_check_4" CHECK ("b" = TRUE)`,
+	} {
+		c.Check(strings.Contains(got, want), tc.IsTrue, tc.Commentf("%s", got))
+	}
+}
+
+func (s *generatorSuite) TestRejectUnsupportedChecks(c *tc.C) {
+	for _, check := range []string{
+		`CHECK (missing = 1)`, `CHECK (id)`, `CHECK (id = other)`,
+		`CHECK (id IN (1, 2))`, `CHECK (NOT b)`, `CHECK (id = 1 + 1)`,
+		`CHECK (id = 1 OR)`, `CHECK (id = 1 AND)`, `CHECK ()`,
+		`CHECK ((id = 1) = TRUE)`, `CHECK (lower(name) = 'a')`,
+		`CHECK (name < 'z')`, `CHECK (stamp = '2026-01-01')`,
+		`CHECK (name = 'back\slash')`, `CHECK (b = 2)`,
+		`CHECK (id = 1) NOT VALID`,
+		`CONSTRAINT same CHECK (id = 1), CONSTRAINT same CHECK (id = 2)`,
+		`CONSTRAINT t_pkey CHECK (id = 1)`,
+		`CONSTRAINT named CHECK (id = 1), CONSTRAINT named UNIQUE (other)`,
+		`CONSTRAINT parent_ref CHECK (id = 1), CONSTRAINT parent_ref FOREIGN KEY (id) REFERENCES t (id)`,
+	} {
+		src := `CREATE TABLE t (id INT PRIMARY KEY, other INT, name TEXT, b BOOLEAN, stamp DATETIME, ` + check + `);`
+		_, err := newTranslator().translatePatch(src)
+		c.Check(err, tc.NotNil, tc.Commentf("%s", check))
+	}
+}
+
+func (s *generatorSuite) TestRealCheckExpressions(c *tc.C) {
+	sources := append(schema.ControllerPatchSourcesForVersion(version.Current),
+		schema.ModelPatchSourcesForVersion(version.Current)...)
+	count := 0
+	for _, source := range sources {
+		if !strings.HasSuffix(source.Name, ".sql") {
+			continue
+		}
+		tokens, err := lex(coreschema.Stmt(source.Patch))
+		c.Assert(err, tc.ErrorIsNil, tc.Commentf("%s", source.Name))
+		statements, err := splitStatements(tokens, true)
+		c.Assert(err, tc.ErrorIsNil, tc.Commentf("%s", source.Name))
+		for _, stmt := range statements {
+			t := significant(stmt.body)
+			if !starts(t, "CREATE", "TABLE") {
+				continue
+			}
+			end, err := matchParen(t, 3)
+			c.Assert(err, tc.ErrorIsNil, tc.Commentf("%s", source.Name))
+			items, err := splitTopLevel(t[4:end])
+			c.Assert(err, tc.ErrorIsNil, tc.Commentf("%s", source.Name))
+			var checkItems, columnItems [][]token
+			for _, item := range items {
+				key := item
+				if starts(key, "CONSTRAINT") && len(key) >= 3 {
+					key = key[2:]
+				}
+				switch {
+				case starts(key, "CHECK"):
+					checkItems = append(checkItems, item)
+				case starts(key, "PRIMARY"), starts(key, "UNIQUE"), starts(key, "FOREIGN"):
+				default:
+					columnItems = append(columnItems, item)
+				}
+			}
+			if len(checkItems) == 0 {
+				continue
+			}
+			tr := newTranslator()
+			var columns []column
+			for _, item := range columnItems {
+				_, col, err := tr.translateColumn(t[2].name(), item)
+				c.Assert(err, tc.ErrorIsNil, tc.Commentf("%s: %s", source.Name, render(item)))
+				columns = append(columns, col)
+			}
+			_, err = translateChecks(t[2].name(), checkItems, columns, make(map[string]bool))
+			c.Check(err, tc.ErrorIsNil, tc.Commentf("%s: %s", source.Name, t[2].name()))
+			count += len(checkItems)
+		}
+	}
+	c.Check(count, tc.Equals, 32)
+}
+
+func (s *generatorSuite) TestSimpleViewTranslation(c *tc.C) {
+	src := `CREATE TABLE metadata (id TEXT, hash TEXT);
+CREATE TABLE metadata_path (id TEXT, hash TEXT, path TEXT);
+CREATE VIEW v_metadata AS SELECT m.id, m.hash, p.path AS name
+FROM metadata AS m LEFT JOIN metadata_path AS p ON m.id = p.id AND m.hash = p.hash;
+CREATE VIEW v_chained AS SELECT v_metadata.id, v_metadata.name FROM v_metadata;`
+	got, err := newTranslator().translatePatch(src)
+	c.Assert(err, tc.ErrorIsNil)
+	for _, want := range []string{
+		`CREATE VIEW "v_metadata" AS SELECT "m"."id", "m"."hash", "p"."path" AS "name" FROM "metadata" AS "m" LEFT JOIN "metadata_path" AS "p" ON "m"."id" = "p"."id" AND "m"."hash" = "p"."hash"`,
+		`CREATE VIEW "v_chained" AS SELECT "v_metadata"."id", "v_metadata"."name" FROM "v_metadata" AS "v_metadata"`,
+	} {
+		c.Check(strings.Contains(got, want), tc.IsTrue, tc.Commentf("%s", got))
+	}
+}
+
+func (s *generatorSuite) TestRejectUnsupportedViews(c *tc.C) {
+	for _, view := range []string{
+		`CREATE VIEW v AS SELECT t.id FROM missing AS t;`,
+		`CREATE VIEW v AS SELECT t.missing FROM t;`,
+		`CREATE VIEW v AS SELECT missing.id FROM t;`,
+		`CREATE VIEW v AS SELECT t.id, t.id FROM t;`,
+		`CREATE VIEW v AS SELECT t.id AS same, t.name AS same FROM t;`,
+		`CREATE VIEW v AS SELECT t.id FROM t JOIN t ON t.id = t.id;`,
+		`CREATE VIEW v AS SELECT t.id FROM t JOIN other ON t.id = other.name;`,
+		`CREATE VIEW v AS SELECT t.id FROM t JOIN other ON t.id = t.id;`,
+		`CREATE VIEW v AS SELECT t.id FROM t JOIN other ON other.id = other.id;`,
+		`CREATE VIEW v AS SELECT t.id FROM t JOIN other;`,
+		`CREATE VIEW v AS SELECT t.id FROM t JOIN other ON t.id = other.id OR t.id = other.id;`,
+		`CREATE VIEW v AS SELECT t.id FROM t JOIN other ON t.id = other.id AND;`,
+		`CREATE VIEW v AS SELECT t.id FROM t WHERE t.id = 1;`,
+		`CREATE VIEW v AS SELECT id FROM t;`,
+		`CREATE VIEW v AS SELECT t.* FROM t;`,
+		`CREATE VIEW v AS SELECT count(t.id) FROM t;`,
+		`CREATE VIEW v AS SELECT t.id FROM t UNION ALL SELECT t.id FROM t;`,
+		`CREATE VIEW v AS SELECT v.id FROM v;`,
+		`CREATE VIEW t AS SELECT t.id FROM t;`,
+	} {
+		src := `CREATE TABLE t (id INT, name TEXT); CREATE TABLE other (id INT, name TEXT); ` + view
+		_, err := newTranslator().translatePatch(src)
+		c.Check(err, tc.NotNil, tc.Commentf("%s", view))
+	}
+}
+
+func (s *generatorSuite) TestRejectUnsupportedIndexPredicates(c *tc.C) {
+	for _, index := range []string{
+		`CREATE INDEX i ON t ((2));`,
+		`CREATE INDEX i ON t (LOWER(name));`,
+		`CREATE INDEX i ON t (name) WHERE missing IS NULL;`,
+		`CREATE INDEX i ON t (name) WHERE name IS FALSE;`,
+		`CREATE INDEX i ON t (name) WHERE name != ''; DROP TABLE t;`,
+		`CREATE INDEX i ON t (name) WHERE name != '' OR name IS NULL;`,
+		`CREATE INDEX i ON t (name) WHERE name != '' AND;`,
+		`CREATE INDEX i ON t (name) WHERE id NOT IN ();`,
+		`CREATE INDEX i ON t (name) WHERE id NOT IN (1, missing);`,
+		`CREATE INDEX i ON t (name) WHERE id = 1 + 1;`,
+		`CREATE INDEX i ON t (name) WHERE;`,
+		`CREATE UNIQUE INDEX i ON missing ((1));`,
+		`CREATE INDEX i ON t (name) WHERE name = 'back\slash';`,
+	} {
+		_, err := newTranslator().translatePatch("CREATE TABLE t (id INT, name TEXT); " + index)
+		c.Check(err, tc.NotNil, tc.Commentf("%s", index))
+	}
+	for _, predicate := range []string{
+		`created < CURRENT_TIMESTAMP`,
+		`created = '2026-01-01'`,
+		`created NOT IN ('2026-01-01')`,
+	} {
+		_, err := newTranslator().translatePatch(
+			"CREATE TABLE t (created DATETIME); CREATE INDEX i ON t (created) WHERE " + predicate + ";")
+		c.Check(err, tc.NotNil, tc.Commentf("%s", predicate))
+	}
+	for _, index := range []string{
+		`CREATE UNIQUE INDEX i ON p (id) WHERE id IS NOT NULL;`,
+		`CREATE UNIQUE INDEX i ON p ((1));`,
+	} {
+		_, err := newTranslator().translatePatch(
+			"CREATE TABLE p (id INT); " + index +
+				" CREATE TABLE child (id INT, FOREIGN KEY (id) REFERENCES p (id));")
+		c.Check(err, tc.NotNil, tc.Commentf("%s", index))
+	}
+}
+
 func (s *generatorSuite) TestRejectUnsupportedForeignKeys(c *tc.C) {
 	for _, src := range []string{
 		`CREATE TABLE t (id INT, FOREIGN KEY (id) REFERENCES future (id));`,
@@ -266,6 +465,14 @@ func (s *generatorSuite) TestRejectUnsupportedForms(c *tc.C) {
 		"CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT);",
 		"CREATE TABLE t (id INTEGER, PRIMARY KEY (id));",
 		"CREATE TABLE t (id INTEGER, CONSTRAINT pk PRIMARY KEY (id));",
+		"CREATE TABLE change_log (id INTEGER PRIMARY KEY);",
+		"CREATE TABLE change_log (id INTEGER PRIMARY KEY AUTOINCREMENT DEFAULT 1);",
+		"CREATE TABLE change_log (id INTEGER DEFAULT 1 PRIMARY KEY AUTOINCREMENT);",
+		"CREATE TABLE change_log (id INT PRIMARY KEY);",
+		"CREATE TABLE change_log (id INTEGER UNIQUE);",
+		"CREATE TABLE change_log (id INTEGER, PRIMARY KEY (id));",
+		"CREATE TABLE change_log (other INTEGER PRIMARY KEY AUTOINCREMENT);",
+		"CREATE TABLE change_log_id_seq (id INT); CREATE TABLE change_log (id INTEGER PRIMARY KEY AUTOINCREMENT);",
 		"CREATE TABLE t (id INT REFERENCES other (id));",
 		"CREATE TABLE t (id INT, FOREIGN KEY (id) REFERENCES other (id));",
 		"CREATE TABLE t (id INT CHECK (id > 0));", "CREATE TABLE t (id INT DEFAULT FOO());",
@@ -450,9 +657,9 @@ func (s *generatorSuite) TestRealAssembledSources(c *tc.C) {
 		}
 		_, err := generate(ns, nil)
 		// Full-schema generation is deliberately unavailable at this checkpoint.
-		want := "(?s)controller source dqlite/controller/sql/0030-changelog.sql: INTEGER PRIMARY KEY allocation is not implemented.*"
+		want := "(?s)controller source dqlite/controller/sql/0080-model.sql: unsupported CREATE VIEW form.*"
 		if ns.name == "model" {
-			want = "(?s)model source dqlite/model/sql/0010-changelog.sql: INTEGER PRIMARY KEY allocation is not implemented.*"
+			want = "(?s)model source dqlite/model/sql/0200-machine.sql: unsupported CREATE VIEW form.*"
 		}
 		c.Check(err, tc.ErrorMatches, want)
 	}

@@ -21,20 +21,22 @@ type column struct {
 
 type translator struct {
 	tables    map[string][]column
+	views     map[string][]column
 	keys      map[string][][]string
 	relations map[string]string
 }
 
 func newTranslator() *translator {
 	return &translator{
-		tables: make(map[string][]column), keys: make(map[string][][]string),
+		tables: make(map[string][]column), views: make(map[string][]column),
+		keys:      make(map[string][][]string),
 		relations: make(map[string]string),
 	}
 }
 
 // translatePatch accepts only forms whose translation is implemented. In
-// particular, dependency relocation and trigger/identity semantics must not be
-// replaced with the PoC's permissive unknown-statement pass-through.
+// particular, dependency relocation and unknown trigger/identity semantics
+// must not be replaced with permissive unknown-statement pass-through.
 func (tr *translator) translatePatch(src string) (string, error) {
 	toks, err := lex(src)
 	if err != nil {
@@ -62,6 +64,8 @@ func (tr *translator) translatePatch(src string) (string, error) {
 		switch {
 		case starts(sig, "CREATE", "TABLE"):
 			text, err = tr.translateTable(sig)
+		case starts(sig, "CREATE", "VIEW"):
+			text, err = tr.translateView(sig)
 		case starts(sig, "CREATE", "INDEX"), starts(sig, "CREATE", "UNIQUE", "INDEX"):
 			text, err = tr.translateIndex(sig)
 		case starts(sig, "INSERT", "INTO"):
@@ -84,6 +88,9 @@ func (tr *translator) translatePatch(src string) (string, error) {
 		}
 		out.WriteString(text)
 		out.WriteString(";")
+		if starts(sig, "CREATE", "TABLE") && sig[2].name() == "change_log" {
+			out.WriteString(changeLogAllocation)
+		}
 	}
 	return normaliseSQL(out.String())
 }
@@ -133,8 +140,9 @@ func (tr *translator) translateTable(t []token) (string, error) {
 	}
 	var cols []column
 	var definitions []string
-	var constraints, foreignKeys [][]token
+	var constraints, foreignKeys, checks [][]token
 	var keys [][]string
+	var changeLogAllocated bool
 	constraintNames := make(map[string]bool)
 	seen := make(map[string]bool)
 	for _, item := range items {
@@ -144,6 +152,10 @@ func (tr *translator) translateTable(t []token) (string, error) {
 		}
 		if starts(key, "FOREIGN") {
 			foreignKeys = append(foreignKeys, item)
+			continue
+		}
+		if starts(key, "CHECK") {
+			checks = append(checks, item)
 			continue
 		}
 		if starts(item, "CONSTRAINT") || starts(item, "PRIMARY") || starts(item, "UNIQUE") {
@@ -164,6 +176,10 @@ func (tr *translator) translateTable(t []token) (string, error) {
 			if starts(item[i:], "PRIMARY", "KEY") {
 				keys = append(keys, []string{col.name})
 				constraintNames[name+"_pkey"] = true
+				if name == "change_log" && col.name == "id" &&
+					col.declaredType == "INTEGER" && starts(item[i:], "PRIMARY", "KEY", "AUTOINCREMENT") {
+					changeLogAllocated = true
+				}
 			} else if item[i].is("UNIQUE") {
 				keys = append(keys, []string{col.name})
 				constraintNames[shortIdent(name+"_"+col.name+"_key")] = true
@@ -223,6 +239,19 @@ func (tr *translator) translateTable(t []token) (string, error) {
 		constraintNames[constraintName] = true
 		definitions = append(definitions, def)
 	}
+	checkDefinitions, err := translateChecks(name, checks, cols, constraintNames)
+	if err != nil {
+		return "", err
+	}
+	definitions = append(definitions, checkDefinitions...)
+	if name == "change_log" {
+		if !changeLogAllocated {
+			return "", fmt.Errorf("change_log requires an INTEGER PRIMARY KEY AUTOINCREMENT id")
+		}
+		if err := tr.addRelation("change_log_id_seq", "sequence"); err != nil {
+			return "", err
+		}
+	}
 	return "CREATE TABLE " + quoteIdent(name) + " (\n    " + strings.Join(definitions, ",\n    ") + "\n)", nil
 }
 
@@ -264,7 +293,11 @@ func (tr *translator) translateColumn(table string, item []token) (string, colum
 			i++
 		case starts(item[i:], "PRIMARY", "KEY"):
 			if item[1].is("INTEGER") {
-				return "", col, fmt.Errorf("INTEGER PRIMARY KEY allocation is not implemented")
+				if table != "change_log" || col.name != "id" ||
+					i+2 >= len(item) || !item[i+2].is("AUTOINCREMENT") {
+					return "", col, fmt.Errorf("INTEGER PRIMARY KEY allocation is not implemented")
+				}
+				i++
 			}
 			if err := tr.addRelation(table+"_pkey", "primary key"); err != nil {
 				return "", col, err
@@ -279,6 +312,9 @@ func (tr *translator) translateColumn(table string, item []token) (string, colum
 			def.WriteString(" CONSTRAINT " + quoteIdent(name) + " UNIQUE")
 			i++
 		case item[i].is("DEFAULT"):
+			if table == "change_log" && col.name == "id" {
+				return "", col, fmt.Errorf("change_log id must not have a default")
+			}
 			if i+1 == len(item) {
 				return "", col, fmt.Errorf("missing default for column %q", col.name)
 			}
@@ -310,6 +346,36 @@ func (tr *translator) translateColumn(table string, item []token) (string, colum
 	}
 	return def.String(), col, nil
 }
+
+// Defaults are evaluated before BEFORE triggers. Allocate automatic IDs only
+// after taking a transaction lock, so a watermark reader cannot observe them
+// out of commit order. Explicit IDs are preserved and advance the sequence,
+// but an explicit ID below an existing watermark can still be missed.
+const changeLogAllocation = `
+CREATE SEQUENCE "change_log_id_seq" OWNED BY "change_log"."id";
+CREATE FUNCTION "trg_change_log_serialise"() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    seq regclass := pg_get_serial_sequence(
+        quote_ident(TG_TABLE_SCHEMA) || '.' || quote_ident(TG_TABLE_NAME), 'id')::regclass;
+    last_id bigint;
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtext('juju.change_log'), hashtext(TG_TABLE_SCHEMA));
+    IF NEW.id IS NULL THEN
+        NEW.id := nextval(seq);
+    ELSE
+        EXECUTE format('SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM %s', seq) INTO last_id;
+        IF NEW.id > last_id THEN
+            PERFORM setval(seq, NEW.id);
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER "trg_change_log_serialise"
+BEFORE INSERT ON "change_log"
+FOR EACH ROW EXECUTE FUNCTION "trg_change_log_serialise"();
+`
 
 func (tr *translator) translateKey(table string, item []token, columns map[string]bool) (string, error) {
 	name := ""
@@ -374,7 +440,8 @@ func identifierList(t []token) ([]string, error) {
 
 func (tr *translator) translateIndex(t []token) (string, error) {
 	i, prefix := 2, "CREATE INDEX "
-	if starts(t, "CREATE", "UNIQUE", "INDEX") {
+	unique := starts(t, "CREATE", "UNIQUE", "INDEX")
+	if unique {
 		i, prefix = 3, "CREATE UNIQUE INDEX "
 	}
 	if len(t) < i+5 || t[i].name() == "" || !t[i+1].is("ON") || t[i+2].name() == "" {
@@ -384,23 +451,127 @@ func (tr *translator) translateIndex(t []token) (string, error) {
 	if strings.HasSuffix(name, "_pkey") {
 		return "", fmt.Errorf("index %q uses reserved _pkey suffix", name)
 	}
-	cols, err := identifierList(t[i+3:])
+	closeAt, err := matchParen(t, i+3)
 	if err != nil {
 		return "", err
 	}
-	if err := tr.checkColumns(table, cols); err != nil {
-		return "", err
+	index := t[i+3 : closeAt+1]
+	var cols []string
+	var indexSQL string
+	if len(index) == 5 && index[1].isPunct("(") &&
+		index[2].kind == tokNumber && index[2].text == "1" && index[3].isPunct(")") {
+		if _, ok := tr.tables[table]; !ok {
+			return "", fmt.Errorf("unknown table %q", table)
+		}
+		indexSQL = "((1))"
+	} else {
+		cols, err = identifierList(index)
+		if err != nil {
+			return "", err
+		}
+		if err := tr.checkColumns(table, cols); err != nil {
+			return "", err
+		}
+		quoted := make([]string, len(cols))
+		for j := range cols {
+			quoted[j] = quoteIdent(cols[j])
+		}
+		indexSQL = "(" + strings.Join(quoted, ", ") + ")"
+	}
+	predicate := ""
+	if closeAt+1 < len(t) {
+		if !t[closeAt+1].is("WHERE") {
+			return "", fmt.Errorf("unsupported index clause %q", render(t[closeAt+1:]))
+		}
+		predicate, err = tr.translateIndexPredicate(table, t[closeAt+2:])
+		if err != nil {
+			return "", err
+		}
 	}
 	if err := tr.addRelation(name, "index"); err != nil {
 		return "", err
 	}
-	if starts(t, "CREATE", "UNIQUE", "INDEX") {
+	if unique && len(cols) > 0 && predicate == "" {
 		tr.keys[table] = append(tr.keys[table], slices.Clone(cols))
 	}
-	for j := range cols {
-		cols[j] = quoteIdent(cols[j])
+	out := prefix + quoteIdent(name) + " ON " + quoteIdent(table) + " " + indexSQL
+	if predicate != "" {
+		out += " WHERE " + predicate
 	}
-	return prefix + quoteIdent(name) + " ON " + quoteIdent(table) + " (" + strings.Join(cols, ", ") + ")", nil
+	return out, nil
+}
+
+// translateIndexPredicate accepts the simple predicates used by the assembled
+// schema. A partial unique index cannot supply a foreign-key target key.
+func (tr *translator) translateIndexPredicate(table string, toks []token) (string, error) {
+	var terms []string
+	for len(toks) > 0 {
+		end := 0
+		for end < len(toks) && !toks[end].is("AND") {
+			end++
+		}
+		term := toks[:end]
+		if len(term) < 3 || term[0].name() == "" {
+			return "", fmt.Errorf("unsupported index predicate %q", render(term))
+		}
+		name := term[0].name()
+		if err := tr.checkColumns(table, []string{name}); err != nil {
+			return "", err
+		}
+		cols := tr.tables[table]
+		col := cols[slices.IndexFunc(cols, func(col column) bool { return col.name == name })]
+		lhs := quoteIdent(name)
+		switch {
+		case starts(term[1:], "IS", "NULL") && len(term) == 3:
+			terms = append(terms, lhs+" IS NULL")
+		case starts(term[1:], "IS", "NOT", "NULL") && len(term) == 4:
+			terms = append(terms, lhs+" IS NOT NULL")
+		case starts(term[1:], "IS", "FALSE") && len(term) == 3 && col.pgType == "BOOLEAN":
+			terms = append(terms, lhs+" IS FALSE")
+		case starts(term[1:], "NOT", "IN") && len(term) >= 6:
+			if col.pgType == "TIMESTAMPTZ" {
+				return "", fmt.Errorf("timestamp index comparisons are not implemented")
+			}
+			if !term[3].isPunct("(") || !term[len(term)-1].isPunct(")") {
+				return "", fmt.Errorf("unsupported index predicate %q", render(term))
+			}
+			items, err := splitTopLevel(term[4 : len(term)-1])
+			if err != nil {
+				return "", err
+			}
+			var values []string
+			for _, item := range items {
+				value, err := scalar(item, col.pgType)
+				if err != nil {
+					return "", err
+				}
+				values = append(values, value)
+			}
+			terms = append(terms, lhs+" NOT IN ("+strings.Join(values, ", ")+")")
+		case term[1].isPunct("=") || term[1].isPunct("!=") || term[1].isPunct("<"):
+			if col.pgType == "TIMESTAMPTZ" {
+				return "", fmt.Errorf("timestamp index comparisons are not implemented")
+			}
+			value, err := scalar(term[2:], col.pgType)
+			if err != nil {
+				return "", err
+			}
+			terms = append(terms, lhs+" "+term[1].text+" "+value)
+		default:
+			return "", fmt.Errorf("unsupported index predicate %q", render(term))
+		}
+		if end == len(toks) {
+			break
+		}
+		toks = toks[end+1:]
+		if len(toks) == 0 {
+			return "", fmt.Errorf("incomplete index predicate")
+		}
+	}
+	if len(terms) == 0 {
+		return "", fmt.Errorf("empty index predicate")
+	}
+	return strings.Join(terms, " AND "), nil
 }
 
 func (tr *translator) translateInsert(t []token) (string, error) {
