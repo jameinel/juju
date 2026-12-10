@@ -569,6 +569,13 @@ func commonManifolds(config ManifoldsConfig) dependency.Manifolds {
 			Logger:             internallogger.GetLogger("juju.worker.dqliteconfigupdater"),
 		}),
 
+		// modelDBPoolConfigName watches the controller config for changes to
+		// the model connection limit, and applies them to the model database
+		// pools of this controller without a restart.
+		modelDBPoolConfigName: ifDatabaseUpgradeComplete(
+			dbaccessor.PoolConfigManifold(dbAccessorName, domainServicesName),
+		),
+
 		// logRouterName is a controller-only logrouter that
 		// writes to the local logsink directly in logsink mode, avoiding
 		// the cycle: log-router -> api-caller -> api-server -> log-sink ->
@@ -1477,6 +1484,7 @@ const (
 	httpClientName                     = "http-client"
 	httpServerArgsName                 = "http-server-args"
 	httpServerName                     = "http-server"
+	modelDBPoolConfigName              = "model-db-pool-config"
 	identityFileWriterName             = "ssh-identity-writer"
 	isNotPrimaryControllerFlagName     = "is-not-primary-controller-flag"
 	isPrimaryControllerFlagName        = "is-primary-controller-flag"

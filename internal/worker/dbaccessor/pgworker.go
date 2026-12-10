@@ -65,6 +65,7 @@ type pgWorker struct {
 	namespaces *PostgresNamespaces
 	catacomb   catacomb.Catacomb
 	dbRunner   *worker.Runner
+	poolLimits *modelPoolLimits
 
 	// dbReady is closed once this controller is registered and requests can
 	// be served.
@@ -88,6 +89,7 @@ func NewPostgresWorker(cfg PostgresWorkerConfig) (*pgWorker, error) {
 
 	w := &pgWorker{
 		cfg:        cfg,
+		poolLimits: newModelPoolLimits(),
 		namespaces: NewPostgresNamespaces(cfg.Placement),
 		dbRunner:   runner,
 		dbReady:    make(chan struct{}),
@@ -284,6 +286,7 @@ func (w *pgWorker) openDatabase(ctx context.Context, namespace string) error {
 			WithClock(w.cfg.Clock),
 			WithLogger(w.cfg.Logger.Child(database.ShortNamespace(namespace))),
 			WithMetricsCollector(w.cfg.MetricsCollector),
+			withModelPoolLimits(w.poolLimits),
 		)
 	})
 	if errors.Is(err, errors.AlreadyExists) {

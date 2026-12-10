@@ -109,13 +109,20 @@ func WithMetricsCollector(metrics *Collector) TrackedDBWorkerOption {
 	}
 }
 
+func withModelPoolLimits(limits *modelPoolLimits) TrackedDBWorkerOption {
+	return func(w *trackedDBWorker) {
+		w.poolLimits = limits
+	}
+}
+
 type trackedDBWorker struct {
 	internalStates chan string
 	tomb           tomb.Tomb
 
-	opener    DBOpener
-	backend   TrackedDBBackend
-	namespace string
+	opener     DBOpener
+	backend    TrackedDBBackend
+	namespace  string
+	poolLimits *modelPoolLimits
 
 	mutex sync.RWMutex
 	db    *sqlair.DB
@@ -200,7 +207,11 @@ func (w *trackedDBWorker) openDatabase(ctx context.Context) (*sql.DB, error) {
 		return nil, errors.Trace(err)
 	}
 
-	applyDBLimits(db)
+	if w.namespace != coredatabase.ControllerNS && w.poolLimits != nil {
+		w.poolLimits.register(db)
+	} else {
+		applyDBLimits(db)
+	}
 
 	if err := w.backend.PrepareDB(ctx, db); err != nil {
 		w.closeDB(ctx, db)
@@ -212,6 +223,9 @@ func (w *trackedDBWorker) openDatabase(ctx context.Context) (*sql.DB, error) {
 
 // closeDB closes a database that the worker opened but will not use.
 func (w *trackedDBWorker) closeDB(ctx context.Context, db *sql.DB) {
+	if w.namespace != coredatabase.ControllerNS && w.poolLimits != nil {
+		w.poolLimits.unregister(db)
+	}
 	if err := db.Close(); err != nil {
 		w.logger.Errorf(ctx, "error closing database %q: %v", w.namespace, err)
 	}
@@ -410,10 +424,7 @@ func (w *trackedDBWorker) loop() error {
 		if w.db == nil {
 			return
 		}
-		err := w.db.PlainDB().Close()
-		if err != nil {
-			w.logger.Debugf(ctx, "Closed database connection: %v", err)
-		}
+		w.closeDB(ctx, w.db.PlainDB())
 	}()
 
 	// Report the initial started state.
@@ -446,9 +457,7 @@ func (w *trackedDBWorker) loop() error {
 			if err != nil {
 				// If we get an error, ensure we close the underlying db and
 				// mark the tracked db in an error state.
-				if err := currentDB.Close(); err != nil {
-					w.logger.Errorf(ctx, "error closing database: %v", err)
-				}
+				w.closeDB(ctx, currentDB)
 
 				// As we failed attempting to verify the db, we're in a fatal
 				// state. Collapse the worker and if required, cause the other
@@ -459,9 +468,7 @@ func (w *trackedDBWorker) loop() error {
 			// We've got a new DB. Close the old one and replace it with the
 			// new one, if they're not the same.
 			if newDB != currentDB {
-				if err := currentDB.Close(); err != nil {
-					w.logger.Errorf(ctx, "error closing database: %v", err)
-				}
+				w.closeDB(ctx, currentDB)
 
 				w.mutex.Lock()
 				w.db = sqlair.NewDB(newDB)
@@ -644,6 +651,5 @@ func applyDBLimits(db *sql.DB) {
 	// dqlite App will be less because the number of databases per dqlite App
 	// will be less. Testing will need to be done to determine the best number
 	// for this.
-	db.SetMaxIdleConns(3)
-	db.SetMaxOpenConns(3)
+	setDBLimits(db, 3)
 }

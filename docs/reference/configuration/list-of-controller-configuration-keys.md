@@ -522,6 +522,20 @@ executing a model migration.
 **Can be changed after bootstrap:** yes
 
 
+(controller-config-model-db-max-connections)=
+## `model-db-max-connections`
+
+`model-db-max-connections` is the maximum number of open and idle database
+connections that each controller keeps for each model. It does not limit
+connections to the controller database.
+
+**Type:** integer
+
+**Default value:** 3
+
+**Can be changed after bootstrap:** yes
+
+
 (controller-config-model-logfile-max-backups)=
 ## `model-logfile-max-backups`
 

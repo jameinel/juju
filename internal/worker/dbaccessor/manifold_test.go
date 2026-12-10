@@ -146,6 +146,10 @@ func (s *manifoldSuite) TestStartPostgreSQL(c *tc.C) {
 	c.Assert(dbAccessorOutput(w, &deleter), tc.ErrorIsNil)
 	c.Check(deleter, tc.FitsTypeOf, &pgWorker{})
 
+	var poolController ModelPoolController
+	c.Assert(dbAccessorOutput(w, &poolController), tc.ErrorIsNil)
+	c.Check(poolController.SetModelConnectionLimit(2), tc.ErrorIsNil)
+
 	var describer coredatabase.ClusterDescriber
 	c.Assert(dbAccessorOutput(w, &describer), tc.ErrorIsNil)
 	nodes, err := describer.ClusterDetails(c.Context())
@@ -155,6 +159,15 @@ func (s *manifoldSuite) TestStartPostgreSQL(c *tc.C) {
 	// The controller database cannot start, which is fatal. Waiting also
 	// runs the cleanup that unregisters the metrics.
 	c.Check(w.Wait(), tc.ErrorMatches, `.*boom`)
+}
+
+func (s *manifoldSuite) TestDqlitePoolControllerOutput(c *tc.C) {
+	limits := newModelPoolLimits()
+	w := &dbWorker{poolLimits: limits}
+	var poolController ModelPoolController
+	c.Assert(dbAccessorOutput(w, &poolController), tc.ErrorIsNil)
+	c.Assert(poolController.SetModelConnectionLimit(2), tc.ErrorIsNil)
+	c.Check(limits.limit, tc.Equals, 2)
 }
 
 func (s *manifoldSuite) TestStartConnectionDetailsError(c *tc.C) {

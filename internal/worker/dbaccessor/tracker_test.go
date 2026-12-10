@@ -55,6 +55,39 @@ func (s *trackedDBWorkerSuite) TestWorkerStartup(c *tc.C) {
 	workertest.CleanKill(c, w)
 }
 
+func (s *trackedDBWorkerSuite) TestPoolLimitsApplyToModelReopens(c *tc.C) {
+	defer s.setupMocks(c).Finish()
+
+	_, first := s.OpenDB(c)
+	_, replacement := s.OpenDB(c)
+	_, controllerDB := s.OpenDB(c)
+	s.dbApp.EXPECT().Open(gomock.Any(), "model").Return(first, nil)
+	s.dbApp.EXPECT().Open(gomock.Any(), "model").Return(replacement, nil)
+	s.dbApp.EXPECT().Open(gomock.Any(), coredatabase.ControllerNS).Return(controllerDB, nil)
+
+	limits := newModelPoolLimits()
+	model := &trackedDBWorker{opener: s.dbApp, backend: dqliteBackend{}, namespace: "model", poolLimits: limits, logger: s.logger}
+	controllerTracker := &trackedDBWorker{opener: s.dbApp, backend: dqliteBackend{}, namespace: coredatabase.ControllerNS, poolLimits: limits, logger: s.logger}
+
+	db, err := model.openDatabase(c.Context())
+	c.Assert(err, tc.ErrorIsNil)
+	c.Check(db.Stats().MaxOpenConnections, tc.Equals, 3)
+	ctrl, err := controllerTracker.openDatabase(c.Context())
+	c.Assert(err, tc.ErrorIsNil)
+	err = limits.SetModelConnectionLimit(2)
+	c.Assert(err, tc.ErrorIsNil)
+	c.Check(db.Stats().MaxOpenConnections, tc.Equals, 2)
+	c.Check(ctrl.Stats().MaxOpenConnections, tc.Equals, 3)
+
+	newDB, err := model.openDatabase(c.Context())
+	c.Assert(err, tc.ErrorIsNil)
+	c.Check(newDB.Stats().MaxOpenConnections, tc.Equals, 2)
+	model.closeDB(c.Context(), db)
+	model.closeDB(c.Context(), newDB)
+	controllerTracker.closeDB(c.Context(), ctrl)
+	c.Check(limits.pools, tc.HasLen, 0)
+}
+
 func (s *trackedDBWorkerSuite) TestWorkerClosesPoolOnForeignKeysPragmaFailure(c *tc.C) {
 	defer s.setupMocks(c).Finish()
 

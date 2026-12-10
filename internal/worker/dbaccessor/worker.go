@@ -203,8 +203,9 @@ func (c *WorkerConfig) Validate() error {
 }
 
 type dbWorker struct {
-	cfg      WorkerConfig
-	catacomb catacomb.Catacomb
+	cfg        WorkerConfig
+	catacomb   catacomb.Catacomb
+	poolLimits *modelPoolLimits
 
 	mu       sync.RWMutex
 	dbApp    DBApp
@@ -233,6 +234,7 @@ func NewWorker(cfg WorkerConfig) (*dbWorker, error) {
 
 	w := &dbWorker{
 		cfg:        cfg,
+		poolLimits: newModelPoolLimits(),
 		dbRunner:   runner,
 		dbReady:    make(chan struct{}),
 		dbRequests: make(chan dbRequest),
@@ -728,6 +730,7 @@ func (w *dbWorker) openDatabase(ctx context.Context, namespace string) error {
 			WithClock(w.cfg.Clock),
 			WithLogger(w.cfg.Logger.Child(database.ShortNamespace(namespace))),
 			WithMetricsCollector(w.cfg.MetricsCollector),
+			withModelPoolLimits(w.poolLimits),
 		)
 	})
 	if errors.Is(err, errors.AlreadyExists) {
