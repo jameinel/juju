@@ -248,6 +248,9 @@ const (
 	// same database.
 	DqliteBusyTimeout = "dqlite-busy-timeout"
 
+	// ModelDBMaxConnections limits each model database pool on each controller.
+	ModelDBMaxConnections = "model-db-max-connections"
+
 	// DBBackend selects the database backend used for the controller and
 	// model databases. It is fixed at bootstrap.
 	DBBackend = "db-backend"
@@ -414,6 +417,9 @@ const (
 	// others to finish writing on the same database.
 	DefaultDqliteBusyTimeout = 1 * time.Second
 
+	// DefaultModelDBMaxConnections is the per-model database pool limit.
+	DefaultModelDBMaxConnections = 3
+
 	// DBBackendDqlite is the default, embedded, database backend.
 	DBBackendDqlite = "dqlite"
 
@@ -498,6 +504,7 @@ var (
 		QueryTracingEnabled,
 		QueryTracingThreshold,
 		DqliteBusyTimeout,
+		ModelDBMaxConnections,
 		DBBackend,
 		DBURL,
 		DBCACert,
@@ -553,6 +560,7 @@ var (
 		QueryTracingEnabled,
 		QueryTracingThreshold,
 		DqliteBusyTimeout,
+		ModelDBMaxConnections,
 
 		SSHMaxConcurrentConnections,
 	)
@@ -1013,6 +1021,11 @@ func (c Config) DqliteBusyTimeout() time.Duration {
 	return c.durationOrDefault(DqliteBusyTimeout, DefaultDqliteBusyTimeout)
 }
 
+// ModelDBMaxConnections returns the per-controller, per-model pool limit.
+func (c Config) ModelDBMaxConnections() int {
+	return c.intOrDefault(ModelDBMaxConnections, DefaultModelDBMaxConnections)
+}
+
 // DBBackend returns the database backend, "dqlite" or "postgresql".
 func (c Config) DBBackend() string {
 	if v, ok := c[DBBackend].(string); ok && v != "" {
@@ -1298,6 +1311,10 @@ func Validate(c Config) error {
 		if v <= 0 {
 			return errors.NotValidf("non-positive integer for ssh-max-concurrent-connections")
 		}
+	}
+
+	if v, ok := c[ModelDBMaxConnections].(int); ok && v <= 0 {
+		return errors.NotValidf("non-positive integer for %s", ModelDBMaxConnections)
 	}
 
 	return nil

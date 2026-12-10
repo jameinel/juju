@@ -216,9 +216,14 @@ func validateConfig(updateAttrs map[string]string, removeAttrs []string) error {
 			return errors.Capture(err)
 		}
 		if field, ok := fields[k]; ok {
-			_, err := field.Coerce(updateAttrs[k], []string{k})
+			value, err := field.Coerce(updateAttrs[k], []string{k})
 			if err != nil {
 				return errors.Errorf("unable to coerce controller config key %q: %w", k, err)
+			}
+			if k == controller.ModelDBMaxConnections {
+				if value.(int) <= 0 {
+					return errors.Errorf("controller config key %q must be positive", k)
+				}
 			}
 		}
 	}

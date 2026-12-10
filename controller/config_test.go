@@ -449,6 +449,23 @@ func (s *ConfigSuite) TestResourceDownloadLimits(c *tc.C) {
 	c.Assert(cfg.ControllerResourceDownloadLimit(), tc.Equals, 666)
 }
 
+func (s *ConfigSuite) TestModelDBMaxConnections(c *tc.C) {
+	cfg, err := controller.NewConfig(testing.ControllerTag.Id(), testing.CACert, nil)
+	c.Assert(err, tc.ErrorIsNil)
+	c.Check(cfg.ModelDBMaxConnections(), tc.Equals, 3)
+
+	cfg, err = controller.NewConfig(testing.ControllerTag.Id(), testing.CACert,
+		map[string]any{controller.ModelDBMaxConnections: "2"})
+	c.Assert(err, tc.ErrorIsNil)
+	c.Check(cfg.ModelDBMaxConnections(), tc.Equals, 2)
+
+	for _, value := range []any{0, -1, "invalid"} {
+		_, err := controller.NewConfig(testing.ControllerTag.Id(), testing.CACert,
+			map[string]any{controller.ModelDBMaxConnections: value})
+		c.Check(err, tc.NotNil)
+	}
+}
+
 func (s *ConfigSuite) TestTxnLogConfigDefault(c *tc.C) {
 	cfg, err := controller.NewConfig(testing.ControllerTag.Id(), testing.CACert, nil)
 	c.Assert(err, tc.ErrorIsNil)

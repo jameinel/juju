@@ -244,6 +244,8 @@ func dbAccessorOutput(in worker.Worker, out any) error {
 	case *coredatabase.DBDeleter:
 		var target coredatabase.DBDeleter = w
 		*out = target
+	case *ModelPoolController:
+		*out = w.poolLimits
 	case *coredatabase.ClusterDescriber:
 		var target coredatabase.ClusterDescriber = &clusterDetailer{
 			nodeManager: w.cfg.NodeManager,
@@ -263,6 +265,8 @@ func pgWorkerOutput(w *pgWorker, out any) error {
 	case *coredatabase.DBDeleter:
 		var target coredatabase.DBDeleter = w
 		*out = target
+	case *ModelPoolController:
+		*out = w.poolLimits
 	case *coredatabase.ClusterDescriber:
 		var target coredatabase.ClusterDescriber = noClusterDescriber{}
 		*out = target

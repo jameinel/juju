@@ -236,6 +236,22 @@ func (s *serviceSuite) TestUpdateControllerConfigSuccess(c *tc.C) {
 	c.Assert(err, tc.ErrorIsNil)
 }
 
+func (s *serviceSuite) TestUpdateModelDBMaxConnections(c *tc.C) {
+	defer s.setupMocks(c).Finish()
+
+	s.state.EXPECT().UpdateControllerConfig(gomock.Any(),
+		map[string]string{controller.ModelDBMaxConnections: "2"}, nil).Return(nil)
+	err := NewService(s.state).UpdateControllerConfig(c.Context(),
+		controller.Config{controller.ModelDBMaxConnections: "2"}, nil)
+	c.Assert(err, tc.ErrorIsNil)
+
+	for _, value := range []any{0, -1, "invalid"} {
+		err := NewService(s.state).UpdateControllerConfig(c.Context(),
+			controller.Config{controller.ModelDBMaxConnections: value}, nil)
+		c.Check(err, tc.NotNil)
+	}
+}
+
 func (s *serviceSuite) TestUpdateControllerError(c *tc.C) {
 	defer s.setupMocks(c).Finish()
 

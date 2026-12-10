@@ -868,6 +868,10 @@ func commonManifolds(config ManifoldsConfig) dependency.Manifolds {
 			NewNodeManager:            dbaccessor.NewNodeManager,
 		})),
 
+		modelDBPoolConfigName: ifController(ifDatabaseUpgradeComplete(
+			dbaccessor.PoolConfigManifold(dbAccessorName, domainServicesName),
+		)),
+
 		fileNotifyWatcherName: ifController(filenotifywatcher.Manifold(filenotifywatcher.ManifoldConfig{
 			Clock:             config.Clock,
 			Logger:            internallogger.GetLogger("juju.worker.filenotifywatcher"),
@@ -1766,6 +1770,7 @@ const (
 	controllerTraceName                = "controller-trace"
 	controlSocketName                  = "control-socket"
 	dbAccessorName                     = "db-accessor"
+	modelDBPoolConfigName              = "model-db-pool-config"
 	deployerName                       = "deployer"
 	diskManagerName                    = "disk-manager"
 	domainServicesName                 = "domain-services"

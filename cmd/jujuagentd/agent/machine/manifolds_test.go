@@ -143,6 +143,7 @@ func (s *ManifoldsSuite) TestManifoldNamesIAAS(c *tc.C) {
 			"migration-fortress",
 			"migration-inactive-flag",
 			"migration-minion",
+			"model-db-pool-config",
 			"model-worker-manager",
 			"object-store-fortress",
 			"object-store-facade",
@@ -250,6 +251,7 @@ func (s *ManifoldsSuite) TestManifoldNamesK8s(c *tc.C) {
 			"migration-fortress",
 			"migration-inactive-flag",
 			"migration-minion",
+			"model-db-pool-config",
 			"model-worker-manager",
 			"object-store-fortress",
 			"object-store-facade",
@@ -363,6 +365,7 @@ func (s *ManifoldsSuite) TestMigrationGuardsUsed(c *tc.C) {
 		"migration-fortress",
 		"migration-inactive-flag",
 		"migration-minion",
+		"model-db-pool-config",
 		"model-worker-manager",
 		"object-store-fortress",
 		"object-store-facade",
@@ -429,6 +432,7 @@ func (*ManifoldsSuite) TestSingularGuardsUsed(c *tc.C) {
 		"jwt-parser",
 		"lease-expiry",
 		"log-sink",
+		"model-db-pool-config",
 		"query-logger",
 		"ssh-server",
 		"ssh-tunneler",
@@ -540,6 +544,19 @@ func (*ManifoldsSuite) TestSingularGuardsUsed(c *tc.C) {
 		case bootstrapWorkers.Contains(name):
 			checkContains(c, manifold.Inputs, "is-bootstrap-flag")
 		}
+	}
+}
+
+func (s *ManifoldsSuite) TestModelDBPoolConfigGuards(c *tc.C) {
+	config := machine.ManifoldsConfig{Agent: &mockAgent{}, PreUpgradeSteps: preUpgradeSteps}
+	for _, manifolds := range []dependency.Manifolds{
+		machine.IAASManifolds(config), machine.K8sManifolds(config),
+	} {
+		inputs := manifolds["model-db-pool-config"].Inputs
+		checkContains(c, inputs, "is-controller-flag")
+		checkContains(c, inputs, "upgrade-database-flag")
+		checkContains(c, inputs, "db-accessor")
+		checkContains(c, inputs, "domain-services")
 	}
 }
 
@@ -946,7 +963,23 @@ func (s *ManifoldsSuite) TestManifoldsDependenciesK8s(c *tc.C) {
 	)
 }
 
+var modelDBPoolConfigDependencies = []string{
+	"agent", "api-caller", "api-config-watcher", "api-remote-caller",
+	"change-stream", "controller-agent-config", "controller-log-sink",
+	"controller-trace", "db-accessor", "domain-services", "file-notify-watcher",
+	"http-client", "is-controller-flag", "is-not-controller-flag",
+	"lease-manager", "controller-log-router", "log-router", "log-sink",
+	"migration-fortress", "migration-inactive-flag", "non-controller-log-sink",
+	"object-store", "object-store-facade", "object-store-fortress",
+	"object-store-s3-caller", "object-store-services", "provider-services",
+	"provider-tracker", "query-logger", "state-config-watcher", "storage-registry",
+	"trace-services", "upgrade-check-flag", "upgrade-check-gate",
+	"upgrade-database-flag", "upgrade-database-gate", "upgrade-steps-flag",
+	"upgrade-steps-gate",
+}
+
 var expectedMachineManifoldsWithDependenciesIAAS = map[string][]string{
+	"model-db-pool-config": modelDBPoolConfigDependencies,
 	"backup": {
 		"agent",
 		"api-caller",
@@ -2642,6 +2675,7 @@ var expectedMachineManifoldsWithDependenciesIAAS = map[string][]string{
 	},
 }
 var expectedMachineManifoldsWithDependenciesK8s = map[string][]string{
+	"model-db-pool-config": modelDBPoolConfigDependencies,
 	"object-store-guard": {
 		"agent",
 		"api-remote-caller",

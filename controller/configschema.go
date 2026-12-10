@@ -54,6 +54,7 @@ var configChecker = schema.FieldMap(schema.Fields{
 	QueryTracingEnabled:              schema.Bool(),
 	QueryTracingThreshold:            schema.TimeDurationString(),
 	DqliteBusyTimeout:                schema.TimeDurationString(),
+	ModelDBMaxConnections:            schema.ForceInt(),
 	DBBackend:                        schema.String(),
 	DBURL:                            schema.String(),
 	DBCACert:                         schema.String(),
@@ -104,6 +105,7 @@ var configChecker = schema.FieldMap(schema.Fields{
 	QueryTracingEnabled:              DefaultQueryTracingEnabled,
 	QueryTracingThreshold:            DefaultQueryTracingThreshold,
 	DqliteBusyTimeout:                DefaultDqliteBusyTimeout,
+	ModelDBMaxConnections:            DefaultModelDBMaxConnections,
 	DBBackend:                        DefaultDBBackend,
 	DBURL:                            schema.Omit,
 	DBCACert:                         schema.Omit,
@@ -116,6 +118,10 @@ var configChecker = schema.FieldMap(schema.Fields{
 // ConfigSchema holds information on all the fields defined by
 // the config package.
 var ConfigSchema = configschema.Fields{
+	ModelDBMaxConnections: {
+		Description: "Maximum open and idle database connections per model, per controller; excludes the controller database",
+		Type:        configschema.Tint,
+	},
 	ApplicationResourceDownloadLimit: {
 		Description: "The maximum number of concurrent resources downloads per application",
 		Type:        configschema.Tint,
