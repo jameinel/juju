@@ -6,10 +6,12 @@ package modelworkermanager_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	stdtesting "testing"
 	"time"
 
 	"github.com/canonical/gomock/gomock"
+	"github.com/canonical/sqlair"
 	"github.com/juju/clock"
 	"github.com/juju/tc"
 	"github.com/juju/worker/v5"
@@ -23,6 +25,7 @@ import (
 	modelservice "github.com/juju/juju/domain/model/service"
 	modelstate "github.com/juju/juju/domain/model/state/controller"
 	modeltesting "github.com/juju/juju/domain/model/state/testing"
+	removalstate "github.com/juju/juju/domain/removal/state/controller"
 	changestreamtesting "github.com/juju/juju/internal/changestream/testing"
 	loggertesting "github.com/juju/juju/internal/logger/testing"
 	pkitest "github.com/juju/juju/internal/pki/test"
@@ -65,7 +68,7 @@ func (s *removalIntegrationSuite) TestStopsWorkerWhenDeadAndDeletedInOneTerm(c *
 
 	domainServicesGetter := NewMockDomainServicesGetter(ctrl)
 	domainServicesGetter.EXPECT().ServicesForModel(gomock.Any(), modelUUID).
-		Return(NewMockDomainServices(ctrl), nil)
+		Return(NewMockDomainServices(ctrl), nil).AnyTimes()
 
 	authority, err := pkitest.NewTestAuthority()
 	c.Assert(err, tc.ErrorIsNil)
@@ -103,28 +106,43 @@ func (s *removalIntegrationSuite) TestStopsWorkerWhenDeadAndDeletedInOneTerm(c *
 	}
 	c.Assert(modelWorker.config.ModelUUID, tc.Equals, modelUUID.String())
 
-	// Mirror the removal job (mark dead) followed by the undertaker (delete),
-	// in one transaction so both changes land in the same term.
-	err = s.TxnRunner().StdTxn(c.Context(), func(ctx context.Context, tx *sql.Tx) error {
-		for _, q := range []string{
-			`UPDATE model SET life_id = 2 WHERE uuid = ?`,
-			`DELETE FROM model_namespace WHERE model_uuid = ?`,
-			`DELETE FROM model_migration_import WHERE model_uuid = ?`,
-			`DELETE FROM model_secret_backend WHERE model_uuid = ?`,
-			`DELETE FROM secret_backend_reference WHERE model_uuid = ?`,
-			`DELETE FROM model_authorized_keys WHERE model_uuid = ?`,
-			`DELETE FROM permission WHERE grant_on = ?`,
-			`DELETE FROM model_last_login WHERE model_uuid = ?`,
-			`DELETE FROM model WHERE uuid = ?`,
-		} {
-			if _, err := tx.ExecContext(ctx, q, modelUUID.String()); err != nil {
-				return err
-			}
+	removalSt := removalstate.NewState(s.TxnRunnerFactory(), loggertesting.WrapCheckLog(c))
+	err = removalSt.EnsureModelNotAlive(c.Context(), modelUUID.String(), false)
+	c.Assert(err, tc.ErrorIsNil)
+	s.AssertChangeStreamIdle(c)
+
+	// Mirror the removal job (mark dead) followed by the undertaker
+	// (delete), sharing one transaction so both changes land in the same
+	// changestream term.
+	err = s.TxnRunner().Txn(c.Context(), func(ctx context.Context, tx *sqlair.TX) error {
+		shared := removalstate.NewState(func(context.Context) (database.TxnRunner, error) {
+			return sharedTxRunner{tx: tx}, nil
+		}, loggertesting.WrapCheckLog(c))
+		if err := shared.MarkModelAsDead(ctx, modelUUID.String()); err != nil {
+			return err
 		}
-		return nil
+		return shared.DeleteModel(ctx, modelUUID.String())
 	})
 	c.Assert(err, tc.ErrorIsNil)
 
 	c.Check(workertest.CheckKilled(c, modelWorker), tc.ErrorIsNil)
 	workertest.CheckAlive(c, w)
+}
+
+// sharedTxRunner runs every Txn call inside an existing transaction, so
+// that several state methods can commit atomically.
+type sharedTxRunner struct {
+	tx *sqlair.TX
+}
+
+func (r sharedTxRunner) Txn(ctx context.Context, fn func(context.Context, *sqlair.TX) error) error {
+	return fn(ctx, r.tx)
+}
+
+func (r sharedTxRunner) StdTxn(context.Context, func(context.Context, *sql.Tx) error) error {
+	return errors.New("StdTxn not supported in a shared transaction")
+}
+
+func (r sharedTxRunner) Dying() <-chan struct{} {
+	return nil
 }
