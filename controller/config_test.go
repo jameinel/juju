@@ -452,12 +452,12 @@ func (s *ConfigSuite) TestResourceDownloadLimits(c *tc.C) {
 func (s *ConfigSuite) TestModelDBMaxConnections(c *tc.C) {
 	cfg, err := controller.NewConfig(testing.ControllerTag.Id(), testing.CACert, nil)
 	c.Assert(err, tc.ErrorIsNil)
-	c.Check(cfg.ModelDBMaxConnections(), tc.Equals, 3)
+	c.Check(cfg.ModelDBMaxConnections(), tc.Equals, 2)
 
 	cfg, err = controller.NewConfig(testing.ControllerTag.Id(), testing.CACert,
-		map[string]any{controller.ModelDBMaxConnections: "2"})
+		map[string]any{controller.ModelDBMaxConnections: "3"})
 	c.Assert(err, tc.ErrorIsNil)
-	c.Check(cfg.ModelDBMaxConnections(), tc.Equals, 2)
+	c.Check(cfg.ModelDBMaxConnections(), tc.Equals, 3)
 
 	for _, value := range []any{0, -1, "invalid"} {
 		_, err := controller.NewConfig(testing.ControllerTag.Id(), testing.CACert,

@@ -418,7 +418,7 @@ const (
 	DefaultDqliteBusyTimeout = 1 * time.Second
 
 	// DefaultModelDBMaxConnections is the per-model database pool limit.
-	DefaultModelDBMaxConnections = 3
+	DefaultModelDBMaxConnections = 2
 
 	// DBBackendDqlite is the default, embedded, database backend.
 	DBBackendDqlite = "dqlite"
