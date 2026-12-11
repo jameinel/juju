@@ -99,19 +99,19 @@ func (s *poolConfigSuite) TestControllerConfigUpdatesPools(c *tc.C) {
 	w, err := newPoolConfigWorker(service, pools)
 	c.Assert(err, tc.ErrorIsNil)
 	defer workertest.DirtyKill(c, w)
-	expectPoolLimit(c, pools.applied, 3)
+	expectPoolLimit(c, pools.applied, 2)
 
 	err = service.UpdateControllerConfig(c.Context(),
-		controller.Config{controller.ModelDBMaxConnections: "2"}, nil)
+		controller.Config{controller.ModelDBMaxConnections: "3"}, nil)
 	c.Assert(err, tc.ErrorIsNil)
-	expectPoolLimit(c, pools.applied, 2)
-	c.Check(db.Stats().MaxOpenConnections, tc.Equals, 2)
+	expectPoolLimit(c, pools.applied, 3)
+	c.Check(db.Stats().MaxOpenConnections, tc.Equals, 3)
 
 	err = service.UpdateControllerConfig(c.Context(), nil,
 		[]string{controller.ModelDBMaxConnections})
 	c.Assert(err, tc.ErrorIsNil)
-	expectPoolLimit(c, pools.applied, 3)
-	c.Check(db.Stats().MaxOpenConnections, tc.Equals, 3)
+	expectPoolLimit(c, pools.applied, 2)
+	c.Check(db.Stats().MaxOpenConnections, tc.Equals, 2)
 	workertest.CleanKill(c, w)
 }
 
@@ -172,10 +172,10 @@ func (s *poolConfigSuite) TestPostgresModelPoolLimit(c *tc.C) {
 	c.Assert(err, tc.ErrorIsNil)
 	defer workertest.DirtyKill(c, w)
 	tracker := w.(*trackedDBWorker)
-	c.Check(tracker.db.PlainDB().Stats().MaxOpenConnections, tc.Equals, 3)
-	err = limits.SetModelConnectionLimit(2)
-	c.Assert(err, tc.ErrorIsNil)
 	c.Check(tracker.db.PlainDB().Stats().MaxOpenConnections, tc.Equals, 2)
+	err = limits.SetModelConnectionLimit(3)
+	c.Assert(err, tc.ErrorIsNil)
+	c.Check(tracker.db.PlainDB().Stats().MaxOpenConnections, tc.Equals, 3)
 	workertest.CleanKill(c, w)
 	c.Check(limits.pools, tc.HasLen, 0)
 }

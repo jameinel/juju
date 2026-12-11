@@ -71,21 +71,35 @@ func (s *trackedDBWorkerSuite) TestPoolLimitsApplyToModelReopens(c *tc.C) {
 
 	db, err := model.openDatabase(c.Context())
 	c.Assert(err, tc.ErrorIsNil)
-	c.Check(db.Stats().MaxOpenConnections, tc.Equals, 3)
+	c.Check(db.Stats().MaxOpenConnections, tc.Equals, 2)
 	ctrl, err := controllerTracker.openDatabase(c.Context())
 	c.Assert(err, tc.ErrorIsNil)
-	err = limits.SetModelConnectionLimit(2)
+	err = limits.SetModelConnectionLimit(4)
 	c.Assert(err, tc.ErrorIsNil)
-	c.Check(db.Stats().MaxOpenConnections, tc.Equals, 2)
+	c.Check(db.Stats().MaxOpenConnections, tc.Equals, 4)
 	c.Check(ctrl.Stats().MaxOpenConnections, tc.Equals, 3)
 
 	newDB, err := model.openDatabase(c.Context())
 	c.Assert(err, tc.ErrorIsNil)
-	c.Check(newDB.Stats().MaxOpenConnections, tc.Equals, 2)
+	c.Check(newDB.Stats().MaxOpenConnections, tc.Equals, 4)
 	model.closeDB(c.Context(), db)
 	model.closeDB(c.Context(), newDB)
 	controllerTracker.closeDB(c.Context(), ctrl)
 	c.Check(limits.pools, tc.HasLen, 0)
+}
+
+func (s *trackedDBWorkerSuite) TestStandaloneModelPoolDefault(c *tc.C) {
+	defer s.setupMocks(c).Finish()
+
+	_, db := s.OpenDB(c)
+	s.dbApp.EXPECT().Open(gomock.Any(), "model").Return(db, nil)
+	tracker := &trackedDBWorker{
+		opener: s.dbApp, backend: dqliteBackend{}, namespace: "model", logger: s.logger,
+	}
+	opened, err := tracker.openDatabase(c.Context())
+	c.Assert(err, tc.ErrorIsNil)
+	c.Check(opened.Stats().MaxOpenConnections, tc.Equals, 2)
+	tracker.closeDB(c.Context(), opened)
 }
 
 func (s *trackedDBWorkerSuite) TestWorkerClosesPoolOnForeignKeysPragmaFailure(c *tc.C) {

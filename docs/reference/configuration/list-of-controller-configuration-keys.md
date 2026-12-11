@@ -531,7 +531,7 @@ connections to the controller database.
 
 **Type:** integer
 
-**Default value:** 3
+**Default value:** 2
 
 **Can be changed after bootstrap:** yes
 
