@@ -1,0 +1,516 @@
+#!/bin/bash
+# dummy-load: relay a bounded countdown between applications.
+#
+# A run is a sequence of steps. Each step is one message written to every
+# `out` relation in the `step` key, formatted as:
+#
+#     run:remaining:deadline:sent
+#
+#   run        run id chosen by the `begin` action
+#   remaining  how many more times the step may be forwarded
+#   deadline   unix time (seconds) after which every unit ignores the run
+#   sent       unix time (microseconds) when the sender wrote the step
+#
+# A unit that receives a step with remaining > 0 waits for the configured
+# delay, then forwards remaining - 1. It forwards each (run, remaining) at
+# most once, so repeated hooks and fan-in do not multiply the run.
+#
+# The step with remaining = 0 is the last of the countdown. A unit that
+# receives it marks the run complete and forwards it unchanged, without
+# delay, unless it has already sent it. This completion wave reaches every
+# unit once and stops where the 0 was first sent.
+#
+# With transport=secret, the relation carries only a `secret` URI, written
+# once, and each step is a new revision of that secret.
+#
+# Files in the state directory:
+#   run              last run this unit has seen
+#   deadline         that run's deadline
+#   remaining        lowest `remaining` this unit has received for that run
+#   ended            "<run> <reason>" when a run ended at this unit: complete,
+#                    halted or expired
+#   final-sent       last run for which this unit sent remaining = 0
+#   secret-<id>      URI of the secret this unit owns for `out` relation <id>
+#   published-<id>   secret URI last written to relation <id>
+#   events.tsv       event log summarised by report.py
+#
+# No unit forwards a step after the run's deadline. Each unit learns of
+# expiry by itself, from a late step or the update-status hook, rather than
+# by sending more messages.
+set -euo pipefail
+
+# Make EPOCHREALTIME and printf use '.' as the decimal separator.
+export LC_ALL=C
+
+# a/0 -> /var/lib/dummy-load/a-0
+unit_dir_name=${JUJU_UNIT_NAME/\//-}
+state_dir=/var/lib/dummy-load/$unit_dir_name
+
+# Name used in events.tsv: hooks/x -> x, actions/x -> action-x.
+event_source=${JUJU_DISPATCH_PATH#hooks/}
+event_source=${event_source/#actions\//action-}
+
+# Charm config, filled in by load_config.
+declare -A config
+
+main() {
+	mkdir -p "$state_dir"
+	record dispatched
+
+	case $JUJU_DISPATCH_PATH in
+	hooks/config-changed) on_config_changed ;;
+	hooks/update-status) on_update_status ;;
+	hooks/in-relation-changed) on_in_relation_changed ;;
+	hooks/secret-changed) on_secret_changed ;;
+	hooks/secret-remove) on_secret_remove ;;
+	hooks/out-relation-broken) on_out_relation_broken ;;
+	actions/begin) do_begin ;;
+	actions/halt) do_halt ;;
+	actions/report) do_report ;;
+	*) ;; # Other hooks are only recorded.
+	esac
+}
+
+on_config_changed() {
+	load_config
+	if [[ ! ${config[transport]} =~ ^(relation|secret)$ ]]; then
+		status-set blocked "invalid transport: ${config[transport]}"
+	elif [[ ! ${config[status-updates]} =~ ^(edges|steps)$ ]]; then
+		status-set blocked "invalid status-updates: ${config[status-updates]}"
+	else
+		status-set active "ready (transport=${config[transport]})"
+	fi
+}
+
+# A run's last step may never reach this unit, so check the deadline here
+# too. update-status runs every update-status-hook-interval (model config).
+on_update_status() {
+	local run
+	local ended_run
+	run=$(read_state run)
+	read -r ended_run _ <<<"$(read_state ended)"
+	if [[ $run == "$ended_run" ]]; then
+		return
+	fi
+
+	local state
+	state=$(run_state)
+	if [[ $state == expired ]]; then
+		end_run "$run" expired
+	fi
+}
+
+on_in_relation_changed() {
+	# Changes to the remote application databag have no remote unit. This
+	# charm only uses unit databags.
+	if [[ -z ${JUJU_REMOTE_UNIT:-} ]]; then
+		return
+	fi
+	load_config
+
+	local uri
+	local step
+	uri=$(relation-get secret "$JUJU_REMOTE_UNIT")
+	if [[ -n $uri ]]; then
+		# --refresh moves this unit to the latest revision, which lets the
+		# owner prune older ones.
+		step=$(secret-get --refresh "$uri" step)
+	else
+		step=$(relation-get step "$JUJU_REMOTE_UNIT")
+	fi
+	receive "$step"
+}
+
+on_secret_changed() {
+	load_config
+
+	local step
+	step=$(secret-get --refresh "$JUJU_SECRET_ID" step)
+	receive "$step"
+}
+
+# No consumer tracks this revision of a secret this unit owns any more.
+on_secret_remove() {
+	secret-remove --revision "$JUJU_SECRET_REVISION" "$JUJU_SECRET_ID"
+
+	local run
+	run=$(read_state run)
+	record pruned "$run"
+}
+
+on_out_relation_broken() {
+	local uri
+	uri=$(read_state "secret-$JUJU_RELATION_ID")
+	if [[ -n $uri ]]; then
+		secret-remove "$uri"
+	fi
+	rm -f "$state_dir/secret-$JUJU_RELATION_ID"
+	rm -f "$state_dir/published-$JUJU_RELATION_ID"
+}
+
+do_begin() {
+	load_config
+
+	local steps
+	local timeout
+	local run
+	steps=$(action-get steps)
+	timeout=$(action-get timeout)
+	run=$(action-get run)
+	if [[ -z $run ]]; then
+		run="$(date +%Y%m%d-%H%M%S)-$RANDOM"
+	fi
+
+	# ':' separates the fields of a step, so it cannot appear in a run id.
+	if [[ ! $run =~ ^[A-Za-z0-9._-]+$ ]]; then
+		action-fail "invalid run id: $run"
+		return
+	fi
+	if [[ -z $(relation-ids out) ]]; then
+		action-fail "no out relations"
+		return
+	fi
+
+	# One run at a time: a new run must not overwrite steps of a live one.
+	local state
+	state=$(run_state)
+	if [[ $state == active ]]; then
+		local active_run
+		local active_deadline
+		active_run=$(read_state run)
+		active_deadline=$(date -u -d "@$(read_state deadline)" +%FT%TZ)
+		action-fail "run $active_run is active until $active_deadline; halt it first"
+		return
+	fi
+
+	local now=${EPOCHREALTIME%.*}
+	local whole_timeout=${timeout%.*}
+	local deadline=$((now + whole_timeout))
+
+	# The first step is one of the `steps` messages. This unit has received
+	# nothing yet, so any lower `remaining` that comes back is new.
+	local remaining=$((steps - 1))
+	write_state run "$run"
+	write_state deadline "$deadline"
+	write_state remaining "$steps"
+
+	send "$run" "$remaining" "$deadline"
+	if ((remaining == 0)); then
+		write_state final-sent "$run"
+	fi
+	record begun "$run" "$remaining"
+	set_status edge "run $run begun"
+	action-set run="$run" deadline="$deadline"
+}
+
+do_halt() {
+	local run
+	run=$(action-get run)
+	if [[ -z $run ]]; then
+		run=$(read_state run)
+	fi
+
+	end_run "$run" halted
+	action-set run="$run"
+}
+
+do_report() {
+	local run
+	local state=""
+	run=$(action-get run)
+	if [[ -z $run || $run == "$(read_state run)" ]]; then
+		run=$(read_state run)
+		state=$(run_state)
+	fi
+	exec python3 "$JUJU_CHARM_DIR/report.py" "$state_dir/events.tsv" "$run" "$state"
+}
+
+# receive STEP
+#
+# Forward a step received on an `in` relation, unless it is empty, from a
+# run that ended here, expired, already seen or the last step of its run.
+receive() {
+	local step=$1
+	if [[ -z $step ]]; then
+		return
+	fi
+
+	local run
+	local remaining
+	local deadline
+	local sent
+	IFS=: read -r run remaining deadline sent <<<"$step"
+
+	local now=${EPOCHREALTIME%.*}
+	local last_run
+	local ended_run
+	local ended_reason
+	last_run=$(read_state run)
+	read -r ended_run ended_reason <<<"$(read_state ended)"
+
+	if [[ $run == "$ended_run" ]]; then
+		record "ignored-$ended_reason" "$run" "$remaining" "$sent"
+		return
+	fi
+
+	if ((now >= deadline)); then
+		record ignored-expired "$run" "$remaining" "$sent"
+		if [[ $run == "$last_run" ]]; then
+			end_run "$run" expired
+		fi
+		return
+	fi
+
+	if [[ $run == "$last_run" ]]; then
+		local lowest_seen
+		lowest_seen=$(read_state remaining)
+		if ((remaining >= lowest_seen)); then
+			record ignored-duplicate "$run" "$remaining" "$sent"
+			return
+		fi
+	else
+		write_state run "$run"
+		write_state deadline "$deadline"
+		set_status edge "run $run relaying"
+	fi
+	write_state remaining "$remaining"
+	record received "$run" "$remaining" "$sent"
+
+	if ((remaining <= 0)); then
+		end_run "$run" complete
+		forward_final "$run" "$deadline"
+		return
+	fi
+
+	wait_before_forward
+
+	local next=$((remaining - 1))
+	send "$run" "$next" "$deadline"
+	if ((next == 0)); then
+		write_state final-sent "$run"
+	fi
+	record forwarded "$run" "$next"
+	set_status step "run $run forwarded $next"
+}
+
+# forward_final RUN DEADLINE
+#
+# Pass the completion wave on, unless this unit already sent the final
+# step, which means the wave has come full circle.
+forward_final() {
+	local run=$1
+	local deadline=$2
+
+	local final_sent
+	final_sent=$(read_state final-sent)
+	if [[ $final_sent == "$run" ]]; then
+		return
+	fi
+
+	send "$run" 0 "$deadline"
+	write_state final-sent "$run"
+	record final "$run" 0
+}
+
+# Sleep for a random time within delay +/- jitter seconds, at least zero.
+wait_before_forward() {
+	local delay=${config[delay]}
+	local jitter=${config[jitter]}
+	if is_zero "$delay" && is_zero "$jitter"; then
+		return
+	fi
+
+	# $RANDOM is an integer in 0..32767; scale it to a fraction in [0, 1].
+	# Bash has no floating point arithmetic, so awk computes the duration.
+	local seconds
+	seconds=$(awk -v delay="$delay" -v jitter="$jitter" -v random="$RANDOM" '
+		BEGIN {
+			fraction = random / 32767
+			seconds = delay - jitter + 2 * jitter * fraction
+			if (seconds < 0) {
+				seconds = 0
+			}
+			print seconds
+		}')
+	sleep "$seconds"
+}
+
+# is_zero NUMBER: true for 0, 0.0, 0.000, ...
+is_zero() {
+	[[ $1 =~ ^0*(\.0*)?$ ]]
+}
+
+# send RUN REMAINING DEADLINE
+#
+# Write a step to every `out` relation using the configured transport.
+send() {
+	local run=$1
+	local remaining=$2
+	local deadline=$3
+	local step="$run:$remaining:$deadline:$EPOCHREALTIME"
+
+	local padding=""
+	local padding_bytes=${config[payload-bytes]}
+	if ((padding_bytes > 0)); then
+		# A string of padding_bytes spaces, then each space becomes 'x'.
+		printf -v padding '%*s' "$padding_bytes" ''
+		padding=${padding// /x}
+	fi
+
+	local relation_id
+	for relation_id in $(relation-ids out); do
+		case ${config[transport]} in
+		relation)
+			send_by_relation "$relation_id" "$step" "$padding"
+			;;
+		secret)
+			send_by_secret "$relation_id" "$step" "$padding"
+			;;
+		*)
+			status-set blocked "invalid transport: ${config[transport]}"
+			exit 1
+			;;
+		esac
+	done
+}
+
+# send_by_relation RELATION_ID STEP PADDING
+send_by_relation() {
+	local relation_id=$1
+	local step=$2
+	local padding=$3
+
+	# Setting a key to "" deletes it. Clearing `secret` makes the receiver
+	# read `step` if this unit previously sent by secret.
+	relation-set -r "$relation_id" step="$step" payload="$padding" secret=
+	rm -f "$state_dir/published-$relation_id"
+}
+
+# send_by_secret RELATION_ID STEP PADDING
+send_by_secret() {
+	local relation_id=$1
+	local step=$2
+	local padding=$3
+
+	local content=("step=$step")
+	if [[ -n $padding ]]; then
+		content+=("payload=$padding")
+	fi
+
+	local uri
+	uri=$(read_state "secret-$relation_id")
+	if [[ -z $uri ]]; then
+		uri=$(secret-add --owner unit "${content[@]}")
+		secret-grant -r "$relation_id" "$uri"
+		write_state "secret-$relation_id" "$uri"
+	else
+		secret-set "$uri" "${content[@]}"
+	fi
+
+	# A consumer only receives secret-changed after it has read the secret,
+	# so the first step reaches it through relation-changed instead.
+	local published
+	published=$(read_state "published-$relation_id")
+	if [[ $published != "$uri" ]]; then
+		relation-set -r "$relation_id" secret="$uri" step= payload=
+		write_state "published-$relation_id" "$uri"
+	fi
+}
+
+# run_state
+#
+# Print the state of the last run this unit has seen: none, active,
+# complete, halted or expired.
+run_state() {
+	local run
+	run=$(read_state run)
+	if [[ -z $run ]]; then
+		echo none
+		return
+	fi
+
+	local ended_run
+	local ended_reason
+	read -r ended_run ended_reason <<<"$(read_state ended)"
+	if [[ $ended_run == "$run" ]]; then
+		echo "$ended_reason"
+		return
+	fi
+
+	local now=${EPOCHREALTIME%.*}
+	local deadline
+	deadline=$(read_state deadline)
+	# A run recorded before deadlines were stored is treated as expired.
+	if [[ -z $deadline ]]; then
+		deadline=0
+	fi
+	if ((now >= deadline)); then
+		echo expired
+		return
+	fi
+	echo active
+}
+
+# end_run RUN REASON
+#
+# Record that RUN ended at this unit (complete, halted or expired) and show
+# it in the unit's status.
+end_run() {
+	local run=$1
+	local reason=$2
+	write_state ended "$run $reason"
+	record "$reason" "$run"
+	status-set active "run $run $reason"
+}
+
+# set_status edge|step MESSAGE
+#
+# Edge messages (run begun, complete, expired) are always shown. Step
+# messages are shown only with status-updates=steps, because each one is
+# a controller write.
+set_status() {
+	local kind=$1
+	local message=$2
+	if [[ $kind == edge || ${config[status-updates]} == steps ]]; then
+		status-set active "$message"
+	fi
+}
+
+# Read every option from `config-get --all`, which prints "key: value".
+load_config() {
+	local key
+	local value
+	while IFS=': ' read -r key value; do
+		config[$key]=$value
+	done < <(config-get --all)
+}
+
+# record EVENT [RUN [REMAINING [SENT]]]
+#
+# Append to events.tsv: time, hook or action, event, run, remaining, sent.
+record() {
+	local event=$1
+	local run=${2:-}
+	local remaining=${3:-}
+	local sent=${4:-}
+	printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+		"$EPOCHREALTIME" "$event_source" "$event" "$run" "$remaining" "$sent" \
+		>>"$state_dir/events.tsv"
+}
+
+# read_state NAME: print the state file's content, or nothing if missing.
+read_state() {
+	local name=$1
+	if [[ -f $state_dir/$name ]]; then
+		cat "$state_dir/$name"
+	fi
+}
+
+# write_state NAME VALUE
+write_state() {
+	local name=$1
+	local value=$2
+	echo "$value" >"$state_dir/$name"
+}
+
+main "$@"

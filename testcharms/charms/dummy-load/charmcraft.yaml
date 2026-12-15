@@ -1,0 +1,102 @@
+name: dummy-load
+summary: Relays a bounded countdown between applications to generate hooks.
+description: |
+  A machine charm for load and latency testing. Applications relay a step
+  message from `out` to `in` until a countdown or deadline ends the run.
+  Each step is a relation-set or a secret-set, depending on `transport`.
+  See README.md.
+type: charm
+base: ubuntu@24.04
+platforms:
+  # dispatch is bash and report.py is stdlib Python, so any of these hosts can
+  # build the charm for every architecture. Juju 3.6 rejects `build-for: [all]`.
+  amd64:
+    build-on: [amd64, arm64, s390x]
+    build-for: [amd64]
+  arm64:
+    build-on: [amd64, arm64, s390x]
+    build-for: [arm64]
+  s390x:
+    build-on: [amd64, arm64, s390x]
+    build-for: [s390x]
+
+provides:
+  out:
+    interface: dummy-load
+requires:
+  in:
+    interface: dummy-load
+
+config:
+  options:
+    transport:
+      type: string
+      default: relation
+      description: |
+        How this unit sends steps: "relation" (relation-set) or "secret"
+        (secret-set on a unit-owned secret granted to each `out` relation).
+        Units always accept both, so this may change mid-run.
+    delay:
+      type: float
+      default: 0
+      description: Seconds to wait before forwarding each step.
+    jitter:
+      type: float
+      default: 0
+      description: |
+        Randomise the wait uniformly within delay +/- jitter seconds,
+        clamped at zero.
+    payload-bytes:
+      type: int
+      default: 0
+      description: Size of padding sent with each step.
+    status-updates:
+      type: string
+      default: edges
+      description: |
+        "edges" sets status when a run begins, ends or is halted at this
+        unit; "steps" also sets it on every forwarded step (more controller
+        writes).
+
+actions:
+  begin:
+    description: |
+      Begin a run by sending the first step to every `out` relation. Fails
+      while this unit's last run is still active; halt it first.
+    params:
+      steps:
+        type: integer
+        default: 100
+        minimum: 1
+        description: Total messages in the run, including this first one.
+      timeout:
+        type: number
+        default: 600
+        description: Seconds until every unit stops forwarding this run.
+      run:
+        type: string
+        description: Run id (letters, digits, '.', '_', '-'). Generated if omitted.
+  halt:
+    description: |
+      Stop forwarding a run at this unit. Hooks already in flight elsewhere
+      still complete.
+    params:
+      run:
+        type: string
+        description: Run id. Defaults to the last run seen by this unit.
+  report:
+    description: Summarise hooks, steps and hop latency recorded by this unit.
+    params:
+      run:
+        type: string
+        description: Run id. Defaults to the last run seen by this unit.
+
+parts:
+  charm:
+    plugin: dump
+    source: .
+    prime:
+      - dispatch
+      - report.py
+      - README.md
+      - icon.svg

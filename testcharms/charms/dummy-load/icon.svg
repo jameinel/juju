@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+  <title>dummy-load</title>
+  <circle cx="50" cy="50" r="50" fill="#E95420"/>
+  <!-- Hourglass frame -->
+  <rect x="28" y="18" width="44" height="6" rx="2" fill="#FFFFFF"/>
+  <rect x="28" y="76" width="44" height="6" rx="2" fill="#FFFFFF"/>
+  <path d="M33 24 L67 24 L67 30 L54 50 L67 70 L67 76 L33 76 L33 70 L46 50 L33 30 Z"
+        fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round"/>
+  <!-- Sand: what is left on top, the falling stream and the pile below -->
+  <path d="M39 33 L61 33 L52 46 L48 46 Z" fill="#772953"/>
+  <rect x="49" y="46" width="2" height="20" fill="#772953"/>
+  <path d="M38 73 L62 73 L62 70 Q50 60 38 70 Z" fill="#772953"/>
+</svg>
