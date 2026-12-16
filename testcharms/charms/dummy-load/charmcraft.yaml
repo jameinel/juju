@@ -72,10 +72,19 @@ actions:
       timeout:
         type: number
         default: 600
-        description: Seconds until every unit stops forwarding this run.
+        description: Seconds until a manual run expires. Ignored with stop-at.
       run:
         type: string
         description: Run id (letters, digits, '.', '_', '-'). Generated if omitted.
+      ramp-at:
+        type: integer
+        description: Unix seconds when forwarding switches to the configured delay and jitter.
+      warmup-delay:
+        type: number
+        description: Fixed seconds per forward before ramp-at. Requires ramp-at and stop-at.
+      stop-at:
+        type: integer
+        description: Unix seconds when the scheduled run stops. Requires ramp-at and warmup-delay.
   halt:
     description: |
       Stop forwarding a run at this unit. Hooks already in flight elsewhere
@@ -90,6 +99,12 @@ actions:
       run:
         type: string
         description: Run id. Defaults to the last run seen by this unit.
+      window-start:
+        type: number
+        description: Inclusive Unix timestamp in seconds. Requires window-end.
+      window-end:
+        type: number
+        description: Exclusive Unix timestamp in seconds. Requires window-start.
 
 parts:
   charm:

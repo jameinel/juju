@@ -9,7 +9,11 @@
 #   run        run id chosen by the `begin` action
 #   remaining  how many more times the step may be forwarded
 #   deadline   unix time (seconds) after which every unit ignores the run
-#   sent       unix time (microseconds) when the sender wrote the step
+#   sent       unix time (seconds, with microseconds) at the send
+#
+# Scheduled runs append :ramp_at:warmup_delay. The deadline is their
+# scheduled stop time, and warmup_delay replaces delay and jitter until
+# ramp_at (Unix seconds).
 #
 # A unit that receives a step with remaining > 0 waits for the configured
 # delay, then forwards remaining - 1. It forwards each (run, remaining) at
@@ -26,9 +30,10 @@
 # Files in the state directory:
 #   run              last run this unit has seen
 #   deadline         that run's deadline
+#   deadline-reason  expired for manual runs, stopped for scheduled runs
 #   remaining        lowest `remaining` this unit has received for that run
 #   ended            "<run> <reason>" when a run ended at this unit: complete,
-#                    halted or expired
+#                    halted, expired or stopped
 #   final-sent       last run for which this unit sent remaining = 0
 #   secret-<id>      URI of the secret this unit owns for `out` relation <id>
 #   published-<id>   secret URI last written to relation <id>
@@ -45,6 +50,7 @@ export LC_ALL=C
 # a/0 -> /var/lib/dummy-load/a-0
 unit_dir_name=${JUJU_UNIT_NAME/\//-}
 state_dir=/var/lib/dummy-load/$unit_dir_name
+max_scheduled_seconds=1800
 
 # Name used in events.tsv: hooks/x -> x, actions/x -> action-x.
 event_source=${JUJU_DISPATCH_PATH#hooks/}
@@ -95,8 +101,8 @@ on_update_status() {
 
 	local state
 	state=$(run_state)
-	if [[ $state == expired ]]; then
-		end_run "$run" expired
+	if [[ $state == expired || $state == stopped ]]; then
+		end_run "$run" "$state"
 	fi
 }
 
@@ -154,9 +160,15 @@ do_begin() {
 	local steps
 	local timeout
 	local run
+	local ramp_at
+	local warmup_delay
+	local stop_at
 	steps=$(action-get steps)
 	timeout=$(action-get timeout)
 	run=$(action-get run)
+	ramp_at=$(read_schedule_number ramp-at)
+	warmup_delay=$(read_schedule_number warmup-delay)
+	stop_at=$(read_schedule_number stop-at)
 	if [[ -z $run ]]; then
 		run="$(date +%Y%m%d-%H%M%S)-$RANDOM"
 	fi
@@ -184,23 +196,59 @@ do_begin() {
 	fi
 
 	local now=${EPOCHREALTIME%.*}
-	local whole_timeout=${timeout%.*}
-	local deadline=$((now + whole_timeout))
+	local deadline
+	local reason=expired
+	if [[ -n $ramp_at || -n $warmup_delay || -n $stop_at ]]; then
+		if ! is_epoch "$ramp_at" || ! is_epoch "$stop_at" ||
+			! is_duration "$warmup_delay" || is_zero "$warmup_delay"; then
+			action-fail "supply ramp-at and stop-at as Unix seconds and a positive warmup-delay"
+			return
+		fi
+		if ((now >= ramp_at)); then
+			record missed-start "$run"
+			action-fail "run $run missed ramp-at"
+			return
+		fi
+		if ((ramp_at >= stop_at || stop_at - now > max_scheduled_seconds)); then
+			action-fail "stop-at must follow ramp-at and be at most $max_scheduled_seconds seconds away"
+			return
+		fi
+		if ! awk -v delay="$warmup_delay" -v limit="$max_scheduled_seconds" \
+			'BEGIN {exit !(delay > 0 && delay <= limit)}'; then
+			action-fail "warmup-delay must be positive and at most $max_scheduled_seconds seconds"
+			return
+		fi
+		deadline=$stop_at
+		reason=stopped
+	else
+		local whole_timeout=${timeout%.*}
+		deadline=$((now + whole_timeout))
+	fi
 
 	# The first step is one of the `steps` messages. This unit has received
 	# nothing yet, so any lower `remaining` that comes back is new.
 	local remaining=$((steps - 1))
-	write_state run "$run"
-	write_state deadline "$deadline"
+	save_run "$run" "$deadline" "$reason"
 	write_state remaining "$steps"
+	if [[ $reason == stopped ]]; then
+		record schedule-received "$run"
+	fi
 
-	send "$run" "$remaining" "$deadline"
+	send "$run" "$remaining" "$deadline" "$ramp_at" "$warmup_delay"
 	if ((remaining == 0)); then
 		write_state final-sent "$run"
 	fi
 	record begun "$run" "$remaining"
 	set_status edge "run $run begun"
 	action-set run="$run" deadline="$deadline"
+}
+
+read_schedule_number() {
+	# The default YAML formatter can print whole Unix seconds as an
+	# exponent, which Bash cannot use in integer arithmetic.
+	local value
+	value=$(action-get --format=json "$1") || return
+	printf '%s' "${value#null}"
 }
 
 do_halt() {
@@ -217,12 +265,19 @@ do_halt() {
 do_report() {
 	local run
 	local state=""
+	local window_start
+	local window_end
+	local deadline=""
 	run=$(action-get run)
+	window_start=$(action-get window-start)
+	window_end=$(action-get window-end)
 	if [[ -z $run || $run == "$(read_state run)" ]]; then
 		run=$(read_state run)
 		state=$(run_state)
+		deadline=$(read_state deadline)
 	fi
-	exec python3 "$JUJU_CHARM_DIR/report.py" "$state_dir/events.tsv" "$run" "$state"
+	exec python3 "$JUJU_CHARM_DIR/report.py" \
+		"$state_dir/events.tsv" "$run" "$state" "$window_start" "$window_end" "$deadline"
 }
 
 # receive STEP
@@ -239,9 +294,21 @@ receive() {
 	local remaining
 	local deadline
 	local sent
-	IFS=: read -r run remaining deadline sent <<<"$step"
+	local ramp_at
+	local warmup_delay
+	IFS=: read -r run remaining deadline sent ramp_at warmup_delay <<<"$step"
 
 	local now=${EPOCHREALTIME%.*}
+	local reason=expired
+	if [[ -n $ramp_at || -n $warmup_delay ]]; then
+		if ! is_epoch "$ramp_at" || ! is_epoch "$deadline" || ! is_duration "$warmup_delay" ||
+			((ramp_at >= deadline || deadline - now > max_scheduled_seconds)); then
+			juju-log --log-level WARNING "ignoring invalid scheduled step for run $run"
+			record ignored-invalid-schedule "$run"
+			return
+		fi
+		reason=stopped
+	fi
 	local last_run
 	local ended_run
 	local ended_reason
@@ -254,9 +321,9 @@ receive() {
 	fi
 
 	if ((now >= deadline)); then
-		record ignored-expired "$run" "$remaining" "$sent"
+		record "ignored-$reason" "$run" "$remaining" "$sent"
 		if [[ $run == "$last_run" ]]; then
-			end_run "$run" expired
+			end_run "$run" "$reason"
 		fi
 		return
 	fi
@@ -269,8 +336,16 @@ receive() {
 			return
 		fi
 	else
-		write_state run "$run"
-		write_state deadline "$deadline"
+		if [[ -n $last_run ]] &&
+			[[ $reason == stopped || $(read_state deadline-reason) == stopped ]] &&
+			[[ $(run_state) == active ]]; then
+			record ignored-active "$run" "$remaining" "$sent"
+			return
+		fi
+		save_run "$run" "$deadline" "$reason"
+		if [[ $reason == stopped ]]; then
+			record schedule-received "$run"
+		fi
 		set_status edge "run $run relaying"
 	fi
 	write_state remaining "$remaining"
@@ -278,22 +353,35 @@ receive() {
 
 	if ((remaining <= 0)); then
 		end_run "$run" complete
-		forward_final "$run" "$deadline"
+		forward_final "$run" "$deadline" "$ramp_at" "$warmup_delay"
 		return
 	fi
 
-	wait_before_forward
+	local event=forwarded
+	if [[ $reason == stopped ]] && ((${EPOCHREALTIME%.*} < ramp_at)); then
+		sleep "$warmup_delay"
+		event=forwarded-slow
+	else
+		wait_before_forward
+		if [[ $reason == stopped ]]; then
+			event=forwarded-fast
+		fi
+	fi
+	if ((${EPOCHREALTIME%.*} >= deadline)); then
+		end_run "$run" "$reason"
+		return
+	fi
 
 	local next=$((remaining - 1))
-	send "$run" "$next" "$deadline"
+	send "$run" "$next" "$deadline" "$ramp_at" "$warmup_delay"
 	if ((next == 0)); then
 		write_state final-sent "$run"
 	fi
-	record forwarded "$run" "$next"
+	record "$event" "$run" "$next"
 	set_status step "run $run forwarded $next"
 }
 
-# forward_final RUN DEADLINE
+# forward_final RUN DEADLINE RAMP_AT WARMUP_DELAY
 #
 # Pass the completion wave on, unless this unit already sent the final
 # step, which means the wave has come full circle.
@@ -303,11 +391,11 @@ forward_final() {
 
 	local final_sent
 	final_sent=$(read_state final-sent)
-	if [[ $final_sent == "$run" ]]; then
+	if [[ $final_sent == "$run" ]] || ((${EPOCHREALTIME%.*} >= deadline)); then
 		return
 	fi
 
-	send "$run" 0 "$deadline"
+	send "$run" 0 "$deadline" "$3" "$4"
 	write_state final-sent "$run"
 	record final "$run" 0
 }
@@ -340,14 +428,23 @@ is_zero() {
 	[[ $1 =~ ^0*(\.0*)?$ ]]
 }
 
-# send RUN REMAINING DEADLINE
+is_epoch() {
+	[[ $1 =~ ^[1-9][0-9]{0,11}$ ]]
+}
+
+is_duration() {
+	[[ $1 =~ ^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$ ]]
+}
+
+# send RUN REMAINING DEADLINE RAMP_AT WARMUP_DELAY
 #
 # Write a step to every `out` relation using the configured transport.
 send() {
 	local run=$1
 	local remaining=$2
 	local deadline=$3
-	local step="$run:$remaining:$deadline:$EPOCHREALTIME"
+	local ramp_at=$4
+	local warmup_delay=$5
 
 	local padding=""
 	local padding_bytes=${config[payload-bytes]}
@@ -357,8 +454,34 @@ send() {
 		padding=${padding// /x}
 	fi
 
+	local relation_ids
+	relation_ids=$(relation-ids out)
+	local sent=$EPOCHREALTIME
+	if [[ $event_source == action-begin && -n $ramp_at ]] && ((${sent%.*} >= ramp_at)); then
+		end_run "$run" missed-start
+		action-fail "run $run missed ramp-at"
+		exit 0
+	fi
+	local step="$run:$remaining:$deadline:$sent"
+	if [[ -n $ramp_at ]]; then
+		step+=":$ramp_at:$warmup_delay"
+	fi
+
 	local relation_id
-	for relation_id in $(relation-ids out); do
+	for relation_id in $relation_ids; do
+		# Looking up relations or sending to another relation can cross
+		# the deadline too. Do not record a forward that was cut short.
+		if ((${EPOCHREALTIME%.*} >= deadline)); then
+			local ended_run
+			read -r ended_run _ <<<"$(read_state ended)"
+			if [[ $ended_run != "$run" ]]; then
+				end_run "$run" "$(deadline_reason)"
+			fi
+			if [[ $event_source == action-begin ]]; then
+				action-fail "run $run reached its deadline before sending"
+			fi
+			exit 0
+		fi
 		case ${config[transport]} in
 		relation)
 			send_by_relation "$relation_id" "$step" "$padding"
@@ -420,7 +543,7 @@ send_by_secret() {
 # run_state
 #
 # Print the state of the last run this unit has seen: none, active,
-# complete, halted or expired.
+# complete, halted, stopped or expired.
 run_state() {
 	local run
 	run=$(read_state run)
@@ -445,10 +568,22 @@ run_state() {
 		deadline=0
 	fi
 	if ((now >= deadline)); then
-		echo expired
+		deadline_reason
 		return
 	fi
 	echo active
+}
+
+deadline_reason() {
+	local reason
+	reason=$(read_state deadline-reason)
+	echo "${reason:-expired}"
+}
+
+save_run() {
+	write_state run "$1"
+	write_state deadline "$2"
+	write_state deadline-reason "$3"
 }
 
 # end_run RUN REASON

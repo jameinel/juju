@@ -47,9 +47,9 @@ When the countdown reaches 0, a completion wave passes the final step once
 around every reachable unit, so each shows `run <id> complete`. The wave
 costs one extra message per unit and is not delayed.
 
-`timeout` sets an absolute deadline carried with the run. No unit forwards
-anything after it, so a run always stops by `begin` time plus `timeout`,
-apart from hooks already running. Expiry is not passed along as a message;
+`timeout` sets an absolute deadline carried with the run. A unit checks it
+again after any forwarding delay. A write started before the deadline
+can still commit afterward. Expiry is not passed along as a message;
 each unit marks the run `expired` when a late step arrives or at its next
 `update-status` hook (see the `update-status-hook-interval` model config).
 `report` returns the run's `state` (`active`, `complete`, `halted` or
@@ -72,6 +72,30 @@ for unit in a/0 b/0; do juju run "$unit" halt; done
 ```
 
 Hooks already in flight still complete.
+
+### Scheduled warm-up
+
+For several rings, give all seeds the same `ramp-at`, `warmup-delay`, and
+`stop-at`. A seed sends its first step immediately but refuses to start
+once `ramp-at` is reached. Every unit uses the fixed warm-up delay instead
+of its configured delay and jitter until `ramp-at`. A warm-up sleep
+already in progress can finish after the ramp, so leave time for all
+rings to switch before measuring. Warm-up sleeps hold the hook lock.
+Use matching charm revisions on all participants.
+
+```bash
+ramp_at=$(($(date +%s) + 15))
+window_start=$((ramp_at + 30))
+window_end=$((window_start + 60))
+stop_at=$((window_end + 5))
+juju run a/0 begin run=trial-1 steps=100000 \
+  ramp-at="$ramp_at" warmup-delay=2 stop-at="$stop_at"
+```
+
+For a scheduled run, `stop-at` replaces `timeout`, must be after
+`ramp-at`, and can be at most 30 minutes ahead. A run that reaches its
+scheduled stop is `stopped`, not `expired`. Countdown completion and
+manual halts still work.
 
 ## Configuration
 
@@ -97,8 +121,8 @@ accumulate.
 
 `report` summarises one run (default: the last run this unit saw):
 
-- `state`: for the unit's last run, `active`, `complete`, `halted` or
-  `expired`, computed when `report` runs.
+- `state`: for the unit's last run, `active`, `complete`, `halted`,
+  `stopped` or `expired`, computed when `report` runs.
 - `events.*`: `begun`, received, forwarded and ignored steps by reason
   (`duplicate`, `expired`, `halted`), how the run ended here (`complete`,
   `halted` or `expired`), `final` for passing on the completion wave, and
@@ -109,8 +133,40 @@ accumulate.
   delay, to the start of processing in the receiver. It includes the rest
   of the sending hook, its commit, delivery and hook scheduling. It assumes
   the units' clocks agree, such as LXD containers on one host.
+- `timing.started`: when this unit began the run or accepted its first
+  positive-countdown step. Scheduled runs also report schedule receipt and
+  the first warm-up send and first and last positive-countdown sends
+  at the normal pace, when observed.
+- `termination`: the observed reason and time the run ended, or the
+  effective deadline if no hook has recorded the stop yet.
 
 Events are kept in `/var/lib/dummy-load/<unit>/events.tsv`.
+
+To report the shared measurement window, run this on **both** partners
+after it closes:
+
+```bash
+juju run a/0 report run=trial-1 \
+  window-start="$window_start" window-end="$window_end"
+juju run b/0 report run=trial-1 \
+  window-start="$window_start" window-end="$window_end"
+```
+
+The start is inclusive and the end exclusive. `hops` and latency samples
+count only the named run's positive-countdown receives in the window;
+`hooks.*` counts all dispatches in the window. Histogram buckets are
+noncumulative with inclusive upper bounds (`le-*`) and an `overflow`
+bucket. Sum matching buckets across units to estimate fleet percentiles.
+Timing fields include schedule receipt, first slow and fast send, and
+first and last measured hop when observed. The report also includes the
+charm, Juju version, and config at report time.
+
+To find a candidate common window after a scheduled run, use the latest
+`timing.first-fast-send` and earliest `timing.last-fast-send` across all
+selected units. If any unit is missing a bound or the intervals do not
+overlap, there is no shared window supported by these reports. These
+bounds show observed activity, not that every unit kept making progress
+throughout; check the window's hop counts separately.
 
 ## Design
 
