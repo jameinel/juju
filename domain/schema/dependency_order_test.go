@@ -310,7 +310,7 @@ func checkTriggerReferences(ctx context.Context, conn *sql.Conn, objects map[str
 }
 
 func triggerColumns(ctx context.Context, conn *sql.Conn, table string) ([]string, error) {
-	rows, err := conn.QueryContext(ctx, `SELECT name FROM pragma_table_info(?) ORDER BY cid`, table)
+	rows, err := conn.QueryContext(ctx, `SELECT name FROM pragma_table_info($1) ORDER BY cid`, table)
 	if err != nil {
 		return nil, err
 	}
