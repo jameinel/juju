@@ -808,6 +808,22 @@ snap install --dangerous %[1]s`,
 	assertOrderedSnapHandoff(c, allScripts, "snap install --dangerous")
 }
 
+// TestCloudInitStagesDatabaseBackend ensures the external database settings
+// reach the staged runtime.conf that jujud.init installs.
+func (s *cloudinitSuite) TestCloudInitStagesDatabaseBackend(c *tc.C) {
+	cfg := makeBootstrapConfig(jammy, 0)
+	cfg.ControllerConfig = controller.Config{
+		controller.DBBackend: controller.DBBackendPostgreSQL,
+		controller.DBURL:     "postgres://user:secret@host/juju",
+		controller.DBCACert:  "db-ca-cert-pem",
+	}
+	allScripts := s.renderedScripts(c, cfg)
+
+	c.Check(allScripts, tc.Contains, "db-backend: postgresql\n"+
+		"db-url: postgres://user:secret@host/juju\n"+
+		"db-ca-cert: db-ca-cert-pem\n")
+}
+
 func (s *cloudinitSuite) TestCloudInitWithRecoveryStateHandoff(c *tc.C) {
 	cfg := makeBootstrapConfig(jammy, 0)
 	cfg.Bootstrap.StateInitializationParams.RecoveryMode = true

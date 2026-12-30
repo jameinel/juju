@@ -263,6 +263,40 @@ Use a value of 0 to disable the limit.
 **Can be changed after bootstrap:** no
 
 
+(controller-config-db-backend)=
+## `db-backend`
+
+`db-backend` selects the database backend, either `dqlite` or `postgresql`.
+
+**Type:** string
+
+**Default value:** dqlite
+
+**Can be changed after bootstrap:** no
+
+
+(controller-config-db-ca-cert)=
+## `db-ca-cert`
+
+`db-ca-cert` is the PEM encoded CA certificate used to verify the external
+PostgreSQL server when `db-url` uses TLS.
+
+**Type:** string
+
+**Can be changed after bootstrap:** no
+
+
+(controller-config-db-url)=
+## `db-url`
+
+`db-url` is the connection URL of the external PostgreSQL database. It is
+required if `db-backend` is `postgresql`, and must not be set otherwise.
+
+**Type:** string
+
+**Can be changed after bootstrap:** no
+
+
 (controller-config-dqlite-busy-timeout)=
 ## `dqlite-busy-timeout`
 

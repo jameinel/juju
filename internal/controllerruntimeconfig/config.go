@@ -17,6 +17,7 @@ import (
 	"gopkg.in/yaml.v2"
 
 	"github.com/juju/juju/agent"
+	"github.com/juju/juju/controller"
 	"github.com/juju/juju/core/semversion"
 )
 
@@ -119,6 +120,19 @@ type ControllerRuntimeConfig struct {
 
 	// DqliteBusyTimeout is the SQLite busy timeout for Dqlite.
 	DqliteBusyTimeout time.Duration `yaml:"dqlite-busy-timeout"`
+
+	// DBBackend selects the database backend, "dqlite" or "postgresql".
+	// An empty value means dqlite.
+	DBBackend string `yaml:"db-backend,omitempty"`
+
+	// DBURL is the connection URL of the external database. It is required
+	// if, and only if, DBBackend is "postgresql". It can contain a password,
+	// so this field is sensitive and must not be logged.
+	DBURL string `yaml:"db-url,omitempty"`
+
+	// DBCACert is the PEM CA certificate used to verify the external
+	// database server.
+	DBCACert string `yaml:"db-ca-cert,omitempty"`
 
 	// CACert is the TLS CA certificate PEM block used for Dqlite.
 	CACert string `yaml:"ca-cert"`
@@ -239,6 +253,9 @@ func (cfg ControllerRuntimeConfig) Validate() error {
 	if cfg.DqliteBusyTimeout < 0 {
 		return errors.NotValidf("negative dqlite-busy-timeout")
 	}
+	if err := cfg.validateDBBackend(); err != nil {
+		return errors.Trace(err)
+	}
 	if cfg.CACert == "" {
 		return errors.NotValidf("empty ca-cert")
 	}
@@ -255,6 +272,25 @@ func (cfg ControllerRuntimeConfig) Validate() error {
 		if addr == "" {
 			return errors.NotValidf("empty api-address at index %d", i)
 		}
+	}
+	return nil
+}
+
+// validateDBBackend checks the database backend settings. Its errors never
+// include the URL, which can contain a password.
+func (cfg ControllerRuntimeConfig) validateDBBackend() error {
+	switch cfg.DBBackend {
+	case "", controller.DBBackendDqlite:
+		if cfg.DBURL != "" {
+			return errors.NotValidf("db-url without db-backend %q",
+				controller.DBBackendPostgreSQL)
+		}
+	case controller.DBBackendPostgreSQL:
+		if cfg.DBURL == "" {
+			return errors.NotValidf("empty db-url with db-backend %q", cfg.DBBackend)
+		}
+	default:
+		return errors.NotValidf("db-backend %q", cfg.DBBackend)
 	}
 	return nil
 }
@@ -445,6 +481,8 @@ func rejectTokensInNonPathFields(cfg StagedControllerRuntimeConfig) error {
 		"system-identity":          cfg.SystemIdentity,
 		"logging-config":           cfg.LoggingConfig,
 		"logging-override":         cfg.LoggingOverride,
+		"db-url":                   cfg.DBURL,
+		"db-ca-cert":               cfg.DBCACert,
 	}
 	for name, val := range nonPathFields {
 		if strings.Contains(val, TokenSnapData) || strings.Contains(val, TokenSnapCommon) {

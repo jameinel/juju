@@ -307,6 +307,54 @@ func (s *configSuite) TestValidate_NegativeDqliteBusyTimeout(c *tc.C) {
 	c.Check(cfg.Validate(), tc.ErrorMatches, `negative dqlite-busy-timeout not valid`)
 }
 
+// TestValidate_DBBackend ensures the database URL is present if, and only if,
+// the backend is PostgreSQL, and that errors do not expose the URL.
+func (s *configSuite) TestValidate_DBBackend(c *tc.C) {
+	const url = "postgres://user:secret@host/juju"
+	for _, test := range []struct {
+		backend, url string
+		expectError  string
+	}{
+		{backend: "", url: ""},
+		{backend: "dqlite", url: ""},
+		{backend: "postgresql", url: url},
+		{backend: "", url: url, expectError: `db-url without db-backend "postgresql" not valid`},
+		{backend: "dqlite", url: url, expectError: `db-url without db-backend "postgresql" not valid`},
+		{backend: "postgresql", url: "", expectError: `empty db-url with db-backend "postgresql" not valid`},
+		{backend: "mysql", url: url, expectError: `db-backend "mysql" not valid`},
+	} {
+		c.Logf("backend %q, url set: %t", test.backend, test.url != "")
+		cfg := validConfig()
+		cfg.DBBackend = test.backend
+		cfg.DBURL = test.url
+		err := cfg.Validate()
+		if test.expectError == "" {
+			c.Check(err, tc.ErrorIsNil)
+			continue
+		}
+		c.Check(err, tc.ErrorMatches, test.expectError)
+	}
+}
+
+// TestWriteAndReadRoundTrip_DBBackend ensures the external database settings
+// are preserved, and omitted when unset.
+func (s *configSuite) TestWriteAndReadRoundTrip_DBBackend(c *tc.C) {
+	path := filepath.Join(c.MkDir(), controllerruntimeconfig.Filename)
+	cfg := validConfig()
+	c.Assert(controllerruntimeconfig.WriteControllerRuntimeConfig(path, cfg), tc.ErrorIsNil)
+	data, err := os.ReadFile(path)
+	c.Assert(err, tc.ErrorIsNil)
+	c.Check(string(data), tc.Not(tc.Contains), "db-")
+
+	cfg.DBBackend = "postgresql"
+	cfg.DBURL = "postgres://user:secret@host/juju"
+	cfg.DBCACert = "db-ca-cert-pem"
+	c.Assert(controllerruntimeconfig.WriteControllerRuntimeConfig(path, cfg), tc.ErrorIsNil)
+	got, err := controllerruntimeconfig.ReadControllerRuntimeConfig(path)
+	c.Assert(err, tc.ErrorIsNil)
+	c.Check(got, tc.DeepEquals, cfg)
+}
+
 // TestValidate_EmptyCACert ensures an empty CA cert is rejected.
 func (s *configSuite) TestValidate_EmptyCACert(c *tc.C) {
 	cfg := validConfig()
