@@ -1014,6 +1014,8 @@ func (s *baseSuite) setupRemoteApplicationConsumer(c *tc.C) (offerUUID, relation
 	s.createCharm(c, synthCharmUUID)
 	s.createCharm(c, realCharmUUID)
 	s.createApplication(c, synthApplicationUUID, synthCharmUUID, offUUID)
+	s.query(c, `UPDATE application SET name = $1 WHERE uuid = $2`,
+		coreapplication.RemoteApplicationNameFromUUID(synthApplicationUUID), synthApplicationUUID)
 	s.createApplication(c, realApplicationUUID, realCharmUUID, "")
 	relUUID := s.addRelation(c).String()
 
