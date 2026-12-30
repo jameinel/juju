@@ -1,0 +1,10 @@
+--- 0290-agent-version-auto.sql
++++ 0290-agent-version.sql
+@@ -1,2 +1,2 @@
+ JOIN architecture AS a ON mav.architecture_id = a.id
+-JOIN agent_version AS av;
++CROSS JOIN agent_version AS av;
+@@ -1,2 +1,2 @@
+ JOIN architecture AS a ON uav.architecture_id = a.id
+-JOIN agent_version AS av;
++CROSS JOIN agent_version AS av;
