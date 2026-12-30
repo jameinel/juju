@@ -232,11 +232,15 @@ VALUES ('old-ip', 'pod-node-0', 'device', '10.0.0.1/32', 0, 0, 1, 2)`,
 	err := s.state.SetControllerUnitFQDN(c.Context(), "controller/0", "controller-0", "new-pod.svc", "new-addr")
 	c.Assert(err, tc.ErrorIsNil)
 
-	var got string
+	var (
+		count int
+		got   string
+	)
 	c.Assert(db.QueryRowContext(c.Context(), `
-SELECT group_concat(a.address) FROM fqdn_address AS a
+SELECT COUNT(*), MIN(a.address) FROM fqdn_address AS a
 JOIN net_node_fqdn_address AS n ON n.address_uuid = a.uuid
-WHERE n.net_node_uuid = 'pod-node-0'`).Scan(&got), tc.ErrorIsNil)
+WHERE n.net_node_uuid = 'pod-node-0'`).Scan(&count, &got), tc.ErrorIsNil)
+	c.Check(count, tc.Equals, 1)
 	c.Check(got, tc.Equals, "new-pod.svc")
 
 	// Other units and Kubernetes Services keep their DNS names.

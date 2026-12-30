@@ -20,6 +20,7 @@ import (
 	"github.com/juju/juju/domain/deployment/charm"
 	domainrelation "github.com/juju/juju/domain/relation"
 	relationerrors "github.com/juju/juju/domain/relation/errors"
+	schematesting "github.com/juju/juju/domain/schema/testing"
 	"github.com/juju/juju/domain/status"
 )
 
@@ -99,11 +100,12 @@ func (s *settingsRevisionSuite) TestRemoteApplicationSettingsClearRollsBack(c *t
 	c.Assert(err, tc.ErrorIsNil)
 	initialHash := s.getRelationApplicationSettingsHash(c, s.endpointUUID)
 	initialChanges := s.changes(c)
-	s.query(c, `
-CREATE TRIGGER reject_application_settings_hash
-BEFORE UPDATE ON relation_application_settings_hash
-BEGIN SELECT RAISE(ABORT, 'clear rejected'); END;
-`)
+	s.query(c, schematesting.FailingTriggerSQL(schematesting.FailingTrigger{
+		Name:    "reject_application_settings_hash",
+		Event:   "BEFORE UPDATE",
+		Table:   "relation_application_settings_hash",
+		Message: "clear rejected",
+	}))
 	err = s.state.SetRelationRemoteApplicationAndUnitSettings(
 		c.Context(), s.applicationUUID.String(), s.relationUUID.String(), map[string]string{}, nil,
 	)

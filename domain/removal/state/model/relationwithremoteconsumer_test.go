@@ -13,6 +13,7 @@ import (
 
 	"github.com/juju/juju/domain/life"
 	removalerrors "github.com/juju/juju/domain/removal/errors"
+	schematesting "github.com/juju/juju/domain/schema/testing"
 	loggertesting "github.com/juju/juju/internal/logger/testing"
 	coretesting "github.com/juju/juju/internal/testing"
 )
@@ -264,12 +265,14 @@ FROM relation_unit AS ru
 JOIN unit AS u ON u.uuid = ru.unit_uuid
 WHERE u.name = 'foo/0'`).Scan(&relUnitUUID, &unitUUID, &netNodeUUID)
 	c.Assert(err, tc.ErrorIsNil)
-	_, err = s.DB().ExecContext(c.Context(), `
-CREATE TRIGGER fail_departing_synthetic_unit BEFORE DELETE ON unit
-WHEN OLD.name = 'foo/0'
-BEGIN
-    SELECT RAISE(ABORT, 'departing synthetic unit deletion failed');
-END`)
+	trigger := schematesting.FailingTrigger{
+		Name:    "fail_departing_synthetic_unit",
+		Event:   "BEFORE DELETE",
+		Table:   "unit",
+		When:    "OLD.name = 'foo/0'",
+		Message: "departing synthetic unit deletion failed",
+	}
+	_, err = s.DB().ExecContext(c.Context(), schematesting.FailingTriggerSQL(trigger))
 	c.Assert(err, tc.ErrorIsNil)
 
 	st := NewState(s.TxnRunnerFactory(), loggertesting.WrapCheckLog(c))
@@ -280,11 +283,11 @@ END`)
 		SQL  string
 		UUID string
 	}{
-		{"SELECT COUNT(*) FROM unit WHERE uuid = ?", unitUUID},
-		{"SELECT COUNT(*) FROM net_node WHERE uuid = ?", netNodeUUID},
-		{"SELECT COUNT(*) FROM relation_unit WHERE uuid = ?", relUnitUUID},
-		{"SELECT COUNT(*) FROM relation_unit_setting WHERE relation_unit_uuid = ?", relUnitUUID},
-		{"SELECT COUNT(*) FROM relation_unit_settings_hash WHERE relation_unit_uuid = ?", relUnitUUID},
+		{"SELECT COUNT(*) FROM unit WHERE uuid = $1", unitUUID},
+		{"SELECT COUNT(*) FROM net_node WHERE uuid = $1", netNodeUUID},
+		{"SELECT COUNT(*) FROM relation_unit WHERE uuid = $1", relUnitUUID},
+		{"SELECT COUNT(*) FROM relation_unit_setting WHERE relation_unit_uuid = $1", relUnitUUID},
+		{"SELECT COUNT(*) FROM relation_unit_settings_hash WHERE relation_unit_uuid = $1", relUnitUUID},
 	} {
 		var count int
 		err = s.DB().QueryRowContext(c.Context(), query.SQL, query.UUID).Scan(&count)
@@ -297,7 +300,7 @@ SELECT COUNT(*) FROM relation_unit_setting_archive WHERE unit_name = 'foo/0'`).S
 	c.Assert(err, tc.ErrorIsNil)
 	c.Check(archived, tc.Equals, 0)
 
-	_, err = s.DB().ExecContext(c.Context(), "DROP TRIGGER fail_departing_synthetic_unit")
+	_, err = s.DB().ExecContext(c.Context(), schematesting.DropFailingTriggerSQL(trigger))
 	c.Assert(err, tc.ErrorIsNil)
 	err = st.LeaveScope(c.Context(), relUnitUUID)
 	c.Assert(err, tc.ErrorIsNil)
