@@ -21,10 +21,17 @@ import (
 //go:generate go run github.com/canonical/gomock/mockgen -package schema -destination fs_mock_test.go github.com/juju/juju/domain/schema ReadFileDirFS
 //go:generate go run github.com/canonical/gomock/mockgen -package schema -destination dir_entry_mock_test.go io/fs DirEntry
 
+// schemaBaseSuite is for tests of the dqlite schemas. postgresqlSuite compares
+// the PostgreSQL schemas with them.
 type schemaBaseSuite struct {
 	databasetesting.DqliteSuite
 
 	seq int64
+}
+
+func (s *schemaBaseSuite) SetUpTest(c *tc.C) {
+	s.SQLiteOnly = true
+	s.DqliteSuite.SetUpTest(c)
 }
 
 // NewCleanDB returns a new sql.DB reference.

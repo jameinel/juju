@@ -152,6 +152,8 @@ type dbBaseSuite struct {
 }
 
 func (s *dbBaseSuite) SetUpTest(c *tc.C) {
+	// The worker manages a dqlite node.
+	s.SQLiteOnly = true
 	s.ControllerSuite.SetUpTest(c)
 }
 

@@ -27,7 +27,7 @@ func (s *ModelSuite) SetUpTest(c *tc.C) {
 
 	s.DqliteSuite.SetUpTest(c)
 	s.ApplyDDL(c, &SchemaApplier{
-		Schema:  schema.ModelDDL(),
+		Schema:  tc.Must1(c, schema.ModelDDLForDialect, s.Backend().Dialect()),
 		Verbose: s.Verbose,
 	})
 }

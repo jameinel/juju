@@ -14,6 +14,7 @@ import (
 
 	"github.com/juju/juju/core/changestream"
 	"github.com/juju/juju/core/database"
+	"github.com/juju/juju/core/database/dialect"
 	"github.com/juju/juju/core/database/schema"
 	"github.com/juju/juju/core/watcher"
 	"github.com/juju/juju/internal/errors"
@@ -35,7 +36,7 @@ func TestNamespaceSuite(t *stdtesting.T) {
 
 func (s *namespaceSuite) SetUpTest(c *tc.C) {
 	s.DqliteSuite.SetUpTest(c)
-	s.ApplyDDL(c, schemaDDLApplier{})
+	s.ApplyDDL(c, schemaDDLApplier{dialect: s.Backend().Dialect()})
 }
 
 func (s *namespaceSuite) TestInitialStateSent(c *tc.C) {
@@ -431,10 +432,12 @@ func (s *namespaceSuite) TestNilPredicate(c *tc.C) {
 	c.Assert(err, tc.Not(tc.ErrorIsNil))
 }
 
-type schemaDDLApplier struct{}
+type schemaDDLApplier struct {
+	dialect dialect.Dialect
+}
 
-func (schemaDDLApplier) Apply(c *tc.C, ctx context.Context, runner database.TxnRunner) {
-	schema := schema.New(
+func (a schemaDDLApplier) Apply(c *tc.C, ctx context.Context, runner database.TxnRunner) {
+	schema := schema.NewForDialect(a.dialect,
 		schema.MakePatch(`
 CREATE TABLE external_controller (
 	uuid            TEXT NOT NULL PRIMARY KEY,

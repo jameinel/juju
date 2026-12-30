@@ -32,7 +32,7 @@ type baseSuite struct {
 func (s *baseSuite) SetUpTest(c *tc.C) {
 	s.DqliteSuite.SetUpTest(c)
 	s.ApplyDDL(c, &domaintesting.SchemaApplier{
-		Schema:  schema.ControllerDDL(),
+		Schema:  tc.Must1(c, schema.ControllerDDLForDialect, s.Backend().Dialect()),
 		Verbose: s.Verbose,
 	})
 }
@@ -41,7 +41,7 @@ func (s *baseSuite) SetUpTest(c *tc.C) {
 // given database.
 func (s *baseSuite) ApplyDDLForRunner(c *tc.C, runner coredatabase.TxnRunner) {
 	s.DqliteSuite.ApplyDDLForRunner(c, &domaintesting.SchemaApplier{
-		Schema:  schema.ControllerDDL(),
+		Schema:  tc.Must1(c, schema.ControllerDDLForDialect, s.Backend().Dialect()),
 		Verbose: s.Verbose,
 	}, runner)
 }

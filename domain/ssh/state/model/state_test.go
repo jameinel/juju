@@ -37,7 +37,7 @@ func (s *stateSuite) SetUpTest(c *tc.C) {
 	s.ModelSuite.SetUpTest(c)
 	s.controllerRunner, s.controllerDB = s.OpenDB(c)
 	s.ApplyDDLForRunner(c, &schematesting.SchemaApplier{
-		Schema:  schema.ControllerDDL(),
+		Schema:  tc.Must1(c, schema.ControllerDDLForDialect, s.Backend().Dialect()),
 		Verbose: s.Verbose,
 	}, s.controllerRunner)
 }

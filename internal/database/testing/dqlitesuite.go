@@ -24,6 +24,7 @@ import (
 	"github.com/juju/juju/internal/database/app"
 	"github.com/juju/juju/internal/database/client"
 	"github.com/juju/juju/internal/database/dqlite"
+	pgtesting "github.com/juju/juju/internal/database/postgresql/testing"
 	"github.com/juju/juju/internal/database/pragma"
 	"github.com/juju/juju/internal/database/testconfig"
 	"github.com/juju/juju/internal/testhelpers"
@@ -39,6 +40,9 @@ type SchemaApplier interface {
 // DqliteSuite is used to provide a sql.DB reference to tests.
 // It is not pre-populated with any schema and is the job the users of this
 // Suite to call ApplyDDL after SetupTest has been called.
+//
+// Despite its name, the suite uses PostgreSQL when testconfig selects it.
+// The dqlite accessors DBApp, DBPath and RootPath then return zero values.
 type DqliteSuite struct {
 	testhelpers.IsolationSuite
 
@@ -50,6 +54,12 @@ type DqliteSuite struct {
 	// When false, it will use a random UNIX abstract domain socket.
 	UseTCP bool
 
+	// SQLiteOnly keeps the suite on SQLite or dqlite, whichever is compiled
+	// in, when PostgreSQL is selected. Set it before SetUpTest, and only for
+	// tests of dqlite itself or of SQLite's own schemas and catalog. Tests of
+	// Juju's queries must run on the selected backend.
+	SQLiteOnly bool
+
 	dbPath   string
 	rootPath string
 	uniqueID int64
@@ -59,6 +69,11 @@ type DqliteSuite struct {
 	trackedDB *txnRunner
 
 	backend testconfig.Backend
+
+	// postgresqlDBs holds the runner for each namespace opened by the current
+	// test. Its connection pools share the server's connection limit, so a
+	// namespace is opened only once.
+	postgresqlDBs map[string]*txnRunner
 }
 
 // SetUpTest creates a new sql.DB reference and ensures that the
@@ -68,10 +83,14 @@ func (s *DqliteSuite) SetUpTest(c *tc.C) {
 
 	config, err := testconfig.Load()
 	c.Assert(err, tc.ErrorIsNil)
-	if config.Backend == testconfig.PostgreSQL {
-		c.Fatalf("JUJU_TEST_DATABASE=postgresql: PostgreSQL test backend is not implemented yet")
-	}
 	s.backend = config.Backend
+	if s.SQLiteOnly {
+		s.backend = testconfig.CompiledBackend()
+	}
+	if s.backend == testconfig.PostgreSQL {
+		s.setUpPostgreSQL(c)
+		return
+	}
 
 	s.rootPath = c.MkDir()
 
@@ -145,6 +164,15 @@ func (s *DqliteSuite) SetUpTest(c *tc.C) {
 	s.trackedDB, s.db = s.openDBForNamespace(c, strconv.FormatInt(uniqueID, 10), true)
 }
 
+func (s *DqliteSuite) setUpPostgreSQL(c *tc.C) {
+	s.Verbose = isVerbose(c) && includeSQLOutput(c)
+	s.postgresqlDBs = make(map[string]*txnRunner)
+	c.Cleanup(func() { s.postgresqlDBs = nil })
+
+	uniqueID := atomic.AddInt64(&s.uniqueID, 1)
+	s.trackedDB, s.db = s.openDBForNamespace(c, strconv.FormatInt(uniqueID, 10), true)
+}
+
 // DB returns a sql.DB reference.
 func (s *DqliteSuite) DB() *sql.DB {
 	return s.db
@@ -185,6 +213,10 @@ func (s *DqliteSuite) ApplyDDL(c *tc.C, schema SchemaApplier) {
 // ApplyDDLForRunner is a helper manager for the test suites to apply a set of
 // DDL string on top of a pre-established database.
 func (s *DqliteSuite) ApplyDDLForRunner(c *tc.C, schema SchemaApplier, runner coredatabase.TxnRunner) {
+	if s.backend == testconfig.PostgreSQL {
+		pgtesting.LimitSchemaChange(c, func() { schema.Apply(c, c.Context(), runner) })
+		return
+	}
 	schema.Apply(c, c.Context(), runner)
 }
 
@@ -208,6 +240,16 @@ func (s *DqliteSuite) openDBForNamespace(c *tc.C, domain string, foreignKey bool
 	// flow down here. In that case the error message is very cryptic. So we
 	// check for empty string here to go bang in a more understandable way.
 	c.Assert(domain, tc.Not(tc.Equals), "", tc.Commentf("cannot open a database for a empty domain"))
+
+	if s.backend == testconfig.PostgreSQL {
+		c.Assert(foreignKey, tc.IsTrue, tc.Commentf("PostgreSQL always enforces foreign keys"))
+		trackedDB, ok := s.postgresqlDBs[domain]
+		if !ok {
+			trackedDB = &txnRunner{db: sqlair.NewDB(pgtesting.Open(c))}
+			s.postgresqlDBs[domain] = trackedDB
+		}
+		return trackedDB, trackedDB.db.PlainDB()
+	}
 
 	db, err := s.dqlite.Open(c.Context(), domain)
 	c.Assert(err, tc.ErrorIsNil)

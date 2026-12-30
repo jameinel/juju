@@ -53,6 +53,8 @@ func (s *integrationSuite) SetUpSuite(c *tc.C) {
 }
 
 func (s *integrationSuite) SetUpTest(c *tc.C) {
+	// The worker manages a dqlite node.
+	s.SQLiteOnly = true
 	s.DqliteSuite.SetUpTest(c)
 
 	logger := loggertesting.WrapCheckLog(c)

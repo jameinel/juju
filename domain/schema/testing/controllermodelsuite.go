@@ -22,7 +22,7 @@ type ControllerModelSuite struct {
 func (s *ControllerModelSuite) ModelTxnRunner(c *tc.C, modelUUID string) coredatabase.TxnRunner {
 	txnRunner, _ := s.OpenDBForNamespace(c, modelUUID, true)
 	s.DqliteSuite.ApplyDDLForRunner(c, &SchemaApplier{
-		Schema:  schema.ModelDDL(),
+		Schema:  tc.Must1(c, schema.ModelDDLForDialect, s.Backend().Dialect()),
 		Verbose: s.Verbose,
 	}, txnRunner)
 	return txnRunner

@@ -63,12 +63,16 @@ func (s *patchSuite) setupMocks(c *tc.C) *gomock.Controller {
 	return ctrl
 }
 
+// schemaSuite tests SQLite schemas, including upgrades. postgresqlSchemaSuite
+// tests PostgreSQL ones.
 type schemaSuite struct {
 	databasetesting.DqliteSuite
 }
 
 func TestSchemaSuite(t *testing.T) {
-	tc.Run(t, &schemaSuite{})
+	tc.Run(t, &schemaSuite{
+		DqliteSuite: databasetesting.DqliteSuite{SQLiteOnly: true},
+	})
 }
 
 func (s *schemaSuite) TestSchemaAdd(c *tc.C) {

@@ -16,12 +16,16 @@ import (
 	databasetesting "github.com/juju/juju/internal/database/testing"
 )
 
+// querySuite tests SQLite schema bookkeeping. postgresqlSchemaSuite tests the
+// PostgreSQL equivalent.
 type querySuite struct {
 	databasetesting.DqliteSuite
 }
 
 func TestQuerySuite(t *testing.T) {
-	tc.Run(t, &querySuite{})
+	tc.Run(t, &querySuite{
+		DqliteSuite: databasetesting.DqliteSuite{SQLiteOnly: true},
+	})
 }
 
 func (s *querySuite) TestCreateSchemaTable(c *tc.C) {

@@ -6,6 +6,7 @@ package testing
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,48 +14,78 @@ import (
 
 	"github.com/juju/juju/internal/database/postgresql"
 	"github.com/juju/juju/internal/database/testconfig"
-	"github.com/juju/juju/internal/uuid"
 )
 
-// Open creates a unique run-owned schema and closes all pools before dropping
-// it during cleanup, including failed setup. It never sweeps other schemas.
-// Tests using this helper run only when PostgreSQL is explicitly selected.
-func Open(c *tc.C) *sql.DB {
-	config, err := testconfig.Load()
-	c.Assert(err, tc.ErrorIsNil)
-	if config.Backend != testconfig.PostgreSQL {
-		c.Skip("requires JUJU_TEST_DATABASE=postgresql")
-	}
-	admin, err := postgresql.Open(config.PostgreSQLURL, withTimeouts)
-	c.Assert(err, tc.ErrorIsNil)
-	admin.SetMaxOpenConns(2)
-	admin.SetMaxIdleConns(2)
-	c.Cleanup(func() { c.Check(admin.Close(), tc.ErrorIsNil) })
-	c.Assert(admin.PingContext(c.Context()), tc.ErrorIsNil)
+// maxConns limits each test database's connection pool. It matches the limit
+// that the dbaccessor worker sets on a controller or model database.
+const maxConns = 3
 
-	name := "juju-pgtest-" + uuid.MustNewUUID().String()
-	quoted := pgx.Identifier{name}.Sanitize()
+// owner owns every schema that this test process creates.
+var owner = newSchemaOwner()
+
+// Open returns a connection pool on a new, empty schema. Cleanup closes the
+// pool and drops the schema, including after a failed setup, and fails the
+// test if the drop removed anything outside the schema. It skips the test
+// unless PostgreSQL is selected.
+//
+// Any number of test processes, on any number of hosts, can use the same
+// PostgreSQL database.
+func Open(c *tc.C) *sql.DB {
+	url := selectedURL(c)
+
+	name, err := owner.createSchema(c.Context(), url, c.Logf)
+	c.Assert(err, tc.ErrorIsNil)
 	c.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), adminTimeout)
 		defer cancel()
-		_, err := admin.ExecContext(ctx, "DROP SCHEMA IF EXISTS "+quoted+" CASCADE")
+		outside, err := owner.dropSchema(ctx, url, name)
 		c.Check(err, tc.ErrorIsNil)
+		if len(outside) > 0 {
+			c.Errorf("the test left objects outside schema %q that depend on it, "+
+				"and dropping the schema dropped them too:\n%s",
+				name, strings.Join(outside, "\n"))
+		}
 	})
-	_, err = admin.ExecContext(c.Context(), "CREATE SCHEMA "+quoted)
+
+	db, err := postgresql.Open(url, withTimeouts, postgresql.WithSearchPath(name))
 	c.Assert(err, tc.ErrorIsNil)
-	db, err := postgresql.Open(config.PostgreSQLURL, withTimeouts, postgresql.WithSearchPath(name))
-	c.Assert(err, tc.ErrorIsNil)
-	db.SetMaxOpenConns(4)
-	db.SetMaxIdleConns(4)
+	db.SetMaxOpenConns(maxConns)
+	db.SetMaxIdleConns(maxConns)
 	c.Cleanup(func() { c.Check(db.Close(), tc.ErrorIsNil) })
 	c.Assert(db.PingContext(c.Context()), tc.ErrorIsNil)
 	return db
 }
 
+// LimitSchemaChange runs f, which applies a schema to a database from [Open].
+// It waits while too many schemas are being created or dropped on the server.
+// f must not call [Open].
+func LimitSchemaChange(c *tc.C, f func()) {
+	err := owner.limitSchemaChange(c.Context(), selectedURL(c), f)
+	c.Assert(err, tc.ErrorIsNil)
+}
+
+func selectedURL(c *tc.C) string {
+	config, err := testconfig.Load()
+	c.Assert(err, tc.ErrorIsNil)
+	if config.Backend != testconfig.PostgreSQL {
+		c.Skip("requires JUJU_TEST_DATABASE=postgresql")
+	}
+	return config.PostgreSQLURL
+}
+
+// withTimeouts makes a blocked test fail with a PostgreSQL error rather than
+// wait for the go test timeout.
 func withTimeouts(config *pgx.ConnConfig) error {
 	config.ConnectTimeout = 10 * time.Second
 	config.RuntimeParams["lock_timeout"] = "30s"
 	config.RuntimeParams["statement_timeout"] = "60s"
 	config.RuntimeParams["idle_in_transaction_session_timeout"] = "60s"
+	return nil
+}
+
+// withoutIdleTimeout keeps the server from closing a connection that is held
+// open for its locks.
+func withoutIdleTimeout(config *pgx.ConnConfig) error {
+	config.RuntimeParams["idle_session_timeout"] = "0"
 	return nil
 }

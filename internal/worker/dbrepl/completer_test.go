@@ -28,6 +28,8 @@ func TestCompleterSuite(t *stdtesting.T) {
 }
 
 func (s *completerSuite) SetUpTest(c *tc.C) {
+	// The worker is a dqlite REPL and reads SQLite's catalog.
+	s.SQLiteOnly = true
 	s.DqliteSuite.SetUpTest(c)
 
 	s.ApplyDDL(c, &schematesting.SchemaApplier{

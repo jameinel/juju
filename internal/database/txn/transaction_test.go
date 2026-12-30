@@ -68,7 +68,18 @@ func (l logRecorder) Tracef(ctx context.Context, format string, args ...any) {
 	l.builder.WriteString("\n")
 }
 
-func (s *transactionRunnerSuite) TestTxnLogging(c *tc.C) {
+// tracerSuite tests logging through the dqlite driver's tracer.
+type tracerSuite struct {
+	testing.DqliteSuite
+}
+
+func TestTracerSuite(t *stdtesting.T) {
+	tc.Run(t, &tracerSuite{
+		DqliteSuite: testing.DqliteSuite{SQLiteOnly: true},
+	})
+}
+
+func (s *tracerSuite) TestTxnLogging(c *tc.C) {
 	if _, isSQLite := s.DB().Driver().(*sqlite3.SQLiteDriver); isSQLite {
 		c.Skip("TODO: log tracer is broken on sqlite")
 	}

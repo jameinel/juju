@@ -35,7 +35,7 @@ func TestStateSuite(t *stdtesting.T) {
 func (s *stateSuite) SetUpTest(c *tc.C) {
 	s.DqliteSuite.SetUpTest(c)
 	s.DqliteSuite.ApplyDDL(c, &schematesting.SchemaApplier{
-		Schema:  schema.ControllerDDL(),
+		Schema:  tc.Must1(c, schema.ControllerDDLForDialect, s.Backend().Dialect()),
 		Verbose: s.Verbose,
 	})
 	s.state = NewState(s.TxnRunnerFactory())

@@ -46,7 +46,10 @@ type workerSuite struct {
 }
 
 func TestWorkerSuite(t *stdtesting.T) {
-	tc.Run(t, &workerSuite{})
+	tc.Run(t, &workerSuite{
+		// The worker upgrades the dqlite schemas.
+		DqliteSuite: databasetesting.DqliteSuite{SQLiteOnly: true},
+	})
 }
 
 func (s *workerSuite) setupMocks(c *tc.C) *gomock.Controller {

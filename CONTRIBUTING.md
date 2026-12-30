@@ -244,32 +244,40 @@ JUJU_TEST_DATABASE=dqlite make run-go-tests \
 `JUJU_TEST_POSTGRESQL_URL` supplies PostgreSQL connection configuration.
 It may stay set while running another backend: only an explicit
 `JUJU_TEST_DATABASE=postgresql` uses it. PostgreSQL selection requires a
-nonempty URL. The driver, schema-bookkeeping and generated-schema tests can run
-against PostgreSQL 16 using this selection:
+nonempty URL. The shared suites and the driver and schema tests then run
+against PostgreSQL 16:
 
 ```sh
-JUJU_TEST_DATABASE=postgresql go test -race \
-    ./internal/database/postgresql/... ./core/database/schema ./domain/schema \
-    -run 'TestRewriteSuite|TestDriverSuite|TestPostgreSQLSchemaSuite|TestPostgreSQLSuite'
+JUJU_TEST_DATABASE=postgresql go test -p 4 \
+    ./internal/database/... ./domain/schema ./internal/worker/changestreampruner
 ```
 
-Supply `JUJU_TEST_POSTGRESQL_URL` privately through the environment; do not put
-credentials in command history or logs. Tests create unique schemas, use bounded
-connection pools, and drop only their own schemas on cleanup. The role needs
-permission to create schemas in the configured database. No stale-schema sweep
-is performed after interrupted runs.
+Juju does not support PostgreSQL in production, and some of its queries are
+still valid only on SQLite. Tests that use such a query fail on PostgreSQL.
 
-PostgreSQL schema application initially supports fresh schemas and reapplying
-the identical version/hash chain. It rejects incremental upgrades; patch-level
-upgrades are a future capability. SQLite/dqlite upgrades are unchanged.
+Supply `JUJU_TEST_POSTGRESQL_URL` privately through the environment; do not put
+credentials in command history or logs. The role needs permission to create
+schemas in the configured database.
+
+Each test database is a separate PostgreSQL schema named `juju-pgtest-*`, so
+several test runs can share one server. A test drops its schemas when it
+finishes. If a test process dies first, the next test process drops them.
+Creating and dropping schemas waits its turn when the server is busy, because
+each one takes thousands of the server's locks. A higher
+`max_locks_per_transaction` lets more of them run at once. A test uses up to
+three connections for each database it opens, plus one for each test process,
+so choose `-p` to suit the server's `max_connections`.
+
+PostgreSQL schema application supports fresh schemas and reapplying the
+identical version/hash chain. It rejects incremental upgrades.
 The controller and model schemas are generated from the dqlite schemas; see
-[domain/schema/AGENTS.md](domain/schema/AGENTS.md). Shared-suite wiring is
-still pending, so PostgreSQL selection in existing domain suites continues to
-fail explicitly. The focused command above does not establish domain coverage.
+[domain/schema/AGENTS.md](domain/schema/AGENTS.md).
 
 New domain suites should embed the existing shared database/schema suites,
 not read these environment variables themselves. The configuration is
-preserved through test-environment isolation.
+preserved through test-environment isolation. Suites that test dqlite itself,
+or SQLite's own schemas and catalog, set `SQLiteOnly` to stay on the compiled
+backend. Do not set it to avoid a query that fails on PostgreSQL.
 
 ### Other
 

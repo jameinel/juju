@@ -6,6 +6,7 @@ package testing
 import (
 	"context"
 	"database/sql"
+	"strconv"
 
 	"github.com/juju/tc"
 
@@ -32,7 +33,7 @@ type ControllerSuite struct {
 func (s *ControllerSuite) SetUpTest(c *tc.C) {
 	s.DqliteSuite.SetUpTest(c)
 	s.ApplyDDL(c, &SchemaApplier{
-		Schema:  schema.ControllerDDL(),
+		Schema:  tc.Must1(c, schema.ControllerDDLForDialect, s.Backend().Dialect()),
 		Verbose: s.Verbose,
 	})
 	err := database.InsertControllerNodeID(
@@ -45,7 +46,7 @@ func (s *ControllerSuite) SetUpTest(c *tc.C) {
 // given database.
 func (s *ControllerSuite) ApplyDDLForRunner(c *tc.C, runner coredatabase.TxnRunner) {
 	s.DqliteSuite.ApplyDDLForRunner(c, &SchemaApplier{
-		Schema:  schema.ControllerDDL(),
+		Schema:  tc.Must1(c, schema.ControllerDDLForDialect, s.Backend().Dialect()),
 		Verbose: s.Verbose,
 	}, runner)
 	err := database.InsertControllerNodeID(c.Context(), runner, DqliteNodeID, "127.0.0.1")
@@ -72,7 +73,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			controllerUUID,
 			controllerModelUUID,
 			jujuversion.Current.String(),
-			controller.DefaultAPIPort,
+			strconv.Itoa(controller.DefaultAPIPort),
 			"test-cert",
 			"test-private-key",
 			"test-ca-cert",

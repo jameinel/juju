@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/juju/juju/core/database/dialect"
 	"github.com/juju/juju/internal/database/dqlite"
 )
 
@@ -28,6 +29,23 @@ const (
 	PostgreSQL Backend = "postgresql"
 )
 
+// Dialect returns the SQL dialect that the backend uses.
+func (b Backend) Dialect() dialect.Dialect {
+	if b == PostgreSQL {
+		return dialect.PostgreSQL
+	}
+	return dialect.SQLite
+}
+
+// CompiledBackend returns the backend selected by the build tags, which is
+// used unless PostgreSQL is selected.
+func CompiledBackend() Backend {
+	if dqlite.Enabled {
+		return Dqlite
+	}
+	return SQLite
+}
+
 // Config holds the database configuration selected for a test process.
 type Config struct {
 	Backend Backend
@@ -44,10 +62,7 @@ type Config struct {
 // tags, or PostgreSQL without a URL returns an error. Backend harnesses must
 // also reject configurations that they do not yet implement.
 func Load() (Config, error) {
-	compiledBackend := SQLite
-	if dqlite.Enabled {
-		compiledBackend = Dqlite
-	}
+	compiledBackend := CompiledBackend()
 
 	backend := Backend(os.Getenv(BackendEnvVar))
 	if backend == "" {
