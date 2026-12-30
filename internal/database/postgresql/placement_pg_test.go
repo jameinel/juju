@@ -314,8 +314,9 @@ func (s *schemaSuite) TestDeleteSchemaLockTimeout(c *tc.C) {
 	c.Check(time.Since(start) < 10*time.Second, tc.IsTrue)
 	c.Check(schemaObjects(c, admin, name), tc.DeepEquals, before)
 
+	// Other test processes can hold the lock too, so allow the retry to wait.
 	c.Assert(blocker.Rollback(), tc.ErrorIsNil)
-	err = postgresql.DeleteSchema(c.Context(), admin, name, 200*time.Millisecond)
+	err = postgresql.DeleteSchema(c.Context(), admin, name, time.Minute)
 	c.Assert(err, tc.ErrorIsNil)
 	s.checkSchemaExists(c, admin, name, false)
 }
@@ -427,7 +428,7 @@ func (s *schemaSuite) TestDeleteSchemaSchemaChangeLockTimeout(c *tc.C) {
 	c.Check(schemaObjects(c, admin, name), tc.DeepEquals, before)
 
 	c.Assert(holder.Rollback(), tc.ErrorIsNil)
-	err = postgresql.DeleteSchema(c.Context(), admin, name, 200*time.Millisecond)
+	err = postgresql.DeleteSchema(c.Context(), admin, name, time.Minute)
 	c.Assert(err, tc.ErrorIsNil)
 	s.checkSchemaExists(c, admin, name, false)
 }
@@ -453,8 +454,10 @@ func (s *schemaSuite) TestDeleteSchemaHoldsSchemaChangeLock(c *tc.C) {
 	c.Check(<-done, tc.ErrorIsNil)
 	s.checkSchemaExists(c, admin, name, false)
 
-	// The delete released the lock when it committed.
-	c.Check(tryLockSchemaChanges(c, admin), tc.ErrorIsNil)
+	// The delete released the lock when it committed. Other test processes
+	// can hold the lock too, so allow longer than tryLockSchemaChanges does.
+	released, _ := lockSchemaChanges(c, admin)
+	c.Check(released.Rollback(), tc.ErrorIsNil)
 }
 
 func (s *schemaSuite) openAdmin(c *tc.C) *sql.DB {
