@@ -49,4 +49,11 @@
 // There are parts of the schema that should never be updated in a patch/build
 // release. The provider tracker requires that the underlying schema is never
 // changed. Changing the schema will lead to undefined behavior and data loss.
+//
+// # PostgreSQL
+//
+// The files under postgresql/ are a PostgreSQL translation of the dqlite schema
+// for tests. ControllerDDL and ModelDDL return the dqlite schema, which is the
+// only one that controllers use. Run go generate in this directory after
+// changing the dqlite schema. See AGENTS.md for how to correct a translation.
 package schema

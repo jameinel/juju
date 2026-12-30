@@ -1,0 +1,8 @@
+# Reason: PostgreSQL requires a join condition on every LEFT JOIN. SQLite
+#   accepts a LEFT JOIN without one and joins every row.
+# Remove-when: v_model joins the controller table with an explicit condition
+@@ -147,3 +147,3 @@
+ JOIN life AS l ON m.life_id = l.id
+-LEFT JOIN controller AS ctrli
++LEFT JOIN controller AS ctrli ON TRUE
+ LEFT JOIN controller AS ctrlm ON m.uuid = ctrlm.model_uuid

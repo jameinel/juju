@@ -1,0 +1,11 @@
+# Reason: PostgreSQL rejects a selected column that is neither grouped nor
+#   aggregated. SQLite takes the bare time column from the row that has
+#   MAX(time), so MAX(time) has the same value.
+# Remove-when: v_user_last_login no longer selects a bare time column
+@@ -20,5 +20,5 @@
+ SELECT
+-    time AS last_login,
++    MAX(time) AS last_login,
+     user_uuid,
+     MAX(time) AS t
+ FROM model_last_login

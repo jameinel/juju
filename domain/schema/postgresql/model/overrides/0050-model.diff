@@ -1,0 +1,10 @@
+# Reason: PostgreSQL does not convert between booleans and integers. The Go
+#   code reads and writes this column as a bool.
+# Remove-when: allocate_public_ip is declared as BOOLEAN
+@@ -59,4 +59,3 @@
+-    -- allocate_public_ip is a bool value. We only use int to get around DQlite
+-    -- limitations with NULL bools.
+-    allocate_public_ip BIGINT,
++    -- PostgreSQL uses a nullable BOOLEAN.
++    allocate_public_ip BOOLEAN,
+     image_id TEXT,

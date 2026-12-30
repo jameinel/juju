@@ -244,13 +244,13 @@ JUJU_TEST_DATABASE=dqlite make run-go-tests \
 `JUJU_TEST_POSTGRESQL_URL` supplies PostgreSQL connection configuration.
 It may stay set while running another backend: only an explicit
 `JUJU_TEST_DATABASE=postgresql` uses it. PostgreSQL selection requires a
-nonempty URL. The driver and schema-bookkeeping tests can run against
-PostgreSQL 16 using this selection:
+nonempty URL. The driver, schema-bookkeeping and generated-schema tests can run
+against PostgreSQL 16 using this selection:
 
 ```sh
 JUJU_TEST_DATABASE=postgresql go test -race \
-    ./internal/database/postgresql/... \
-    ./core/database/schema -run 'TestRewriteSuite|TestDriverSuite|TestPostgreSQLSchemaSuite'
+    ./internal/database/postgresql/... ./core/database/schema ./domain/schema \
+    -run 'TestRewriteSuite|TestDriverSuite|TestPostgreSQLSchemaSuite|TestPostgreSQLSuite'
 ```
 
 Supply `JUJU_TEST_POSTGRESQL_URL` privately through the environment; do not put
@@ -262,7 +262,8 @@ is performed after interrupted runs.
 PostgreSQL schema application initially supports fresh schemas and reapplying
 the identical version/hash chain. It rejects incremental upgrades; patch-level
 upgrades are a future capability. SQLite/dqlite upgrades are unchanged.
-Generated controller/model PostgreSQL schemas and shared-suite wiring are
+The controller and model schemas are generated from the dqlite schemas; see
+[domain/schema/AGENTS.md](domain/schema/AGENTS.md). Shared-suite wiring is
 still pending, so PostgreSQL selection in existing domain suites continues to
 fail explicitly. The focused command above does not establish domain coverage.
 
