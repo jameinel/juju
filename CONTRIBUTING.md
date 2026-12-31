@@ -252,8 +252,25 @@ JUJU_TEST_DATABASE=postgresql go test -p 4 \
     ./internal/database/... ./domain/schema ./internal/worker/changestreampruner
 ```
 
-Juju does not support PostgreSQL in production, and some of its queries are
-still valid only on SQLite. Tests that use such a query fail on PostgreSQL.
+Juju does not support PostgreSQL in production, and some of its queries and
+tests are still valid only on SQLite, so many tests fail on PostgreSQL. Use
+`pgknownfailures` to see whether a change adds a failure:
+
+```sh
+JUJU_TEST_DATABASE=postgresql go test -json -p 4 -timeout 25m ./domain/... |
+    go run ./scripts/pgknownfailures
+```
+
+The tool groups the failures by known cause, says how to fix each one, and
+exits with status 1 if a test failed for another reason. It uses the
+`PostgreSQL error:` entries that the shared suites log for each statement that
+fails. The known causes are in
+[scripts/pgknownfailures/causes.go](scripts/pgknownfailures/causes.go). When
+you fix one, remove it from that file in the same change.
+
+The tool compares causes, not tests. It reports a new test that fails for a
+known cause as known, and a known failure can hide another failure in the same
+test.
 
 Supply `JUJU_TEST_POSTGRESQL_URL` privately through the environment; do not put
 credentials in command history or logs. The role needs permission to create

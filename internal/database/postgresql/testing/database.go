@@ -30,7 +30,13 @@ var owner = newSchemaOwner()
 //
 // Any number of test processes, on any number of hosts, can use the same
 // PostgreSQL database.
+//
+// Each statement that fails is logged with the error that PostgreSQL gave.
 func Open(c *tc.C) *sql.DB {
+	return open(c, &errorTracer{logf: c.Logf})
+}
+
+func open(c *tc.C, tracer *errorTracer) *sql.DB {
 	url := selectedURL(c)
 
 	name, err := owner.createSchema(c.Context(), url, c.Logf)
@@ -47,8 +53,13 @@ func Open(c *tc.C) *sql.DB {
 		}
 	})
 
-	db, err := postgresql.Open(url, withTimeouts, postgresql.WithSearchPath(name))
+	withTracer := func(config *pgx.ConnConfig) error {
+		config.Tracer = tracer
+		return nil
+	}
+	db, err := postgresql.Open(url, withTimeouts, withTracer, postgresql.WithSearchPath(name))
 	c.Assert(err, tc.ErrorIsNil)
+	c.Cleanup(tracer.stop)
 	db.SetMaxOpenConns(maxConns)
 	db.SetMaxIdleConns(maxConns)
 	c.Cleanup(func() { c.Check(db.Close(), tc.ErrorIsNil) })
